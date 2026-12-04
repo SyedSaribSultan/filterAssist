@@ -40,7 +40,7 @@ npm run build                                 # installer into target/release/bu
 
 ## Releasing
 
-Bump the version in `package.json`, `src-tauri/tauri.conf.json` and the three `Cargo.toml` files, commit, then push a tag `vX.Y.Z`. The tag build attaches installers for every platform to the GitHub release. Pushes to `main` build and store artifacts for testing; add `[skip ci]` to a commit message to skip that.
+Bump the version in `package.json`, `src-tauri/tauri.conf.json` and the three `Cargo.toml` files, commit, then push a tag `vX.Y.Z`. The tag build attaches installers for every platform to the GitHub release. Pushes to `main` build and store artifacts for testing; add `[skip ci]` to a commit message to skip that. Careful: a tag pointing at a `[skip ci]` commit is skipped too. In that case start the release build by hand with `gh workflow run build.yml --ref vX.Y.Z`.
 
 ## Housekeeping
 
