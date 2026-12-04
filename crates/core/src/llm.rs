@@ -97,7 +97,13 @@ impl Describer {
         let (bin, variant) = ensure_llama(backend, progress)?;
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-        let threads = (cores / if self.settings.gentle { 4 } else { 2 }).max(2);
+        // On a graphics chip the thread count barely matters; on the CPU it sets both speed and heat.
+        let threads = match (variant, self.settings.pace.as_str()) {
+            ("cpu", "fast") => cores * 3 / 4,
+            ("cpu", "cool") => cores / 4,
+            ("cpu", _) => cores / 2,
+            _ => cores / 4,
+        }.max(2);
         let mut cmd = command(&bin);
         cmd.arg("-m").arg(model).arg("--mmproj").arg(mmproj)
             .args(["--host", "127.0.0.1", "--port", &port.to_string(), "-c", "8192", "-np", "1"])
@@ -136,7 +142,8 @@ impl Describer {
         bail!("The AI runtime took too long to load the model.")
     }
 
-    pub fn describe(&self, images: &[PathBuf], is_video: bool) -> Result<Analysis> {
+    /// Returns the description and the model's generation speed in tokens per second, when reported.
+    pub fn describe(&self, images: &[PathBuf], is_video: bool) -> Result<(Analysis, Option<f64>)> {
         let mut content: Vec<Value> = vec![];
         for file in images {
             let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(file)?);
@@ -157,7 +164,8 @@ impl Describer {
         let reply: Value = serde_json::from_str(&text)?;
         let out = reply["choices"][0]["message"]["content"].as_str().unwrap_or("");
         let (start, end) = (out.find('{').ok_or_else(|| anyhow!("The model did not return a description"))?, out.rfind('}').ok_or_else(|| anyhow!("The model reply was cut off"))?);
-        Ok(normalise(&serde_json::from_str::<Value>(&out[start..=end])?))
+        let speed = reply["timings"]["predicted_per_second"].as_f64();
+        Ok((normalise(&serde_json::from_str::<Value>(&out[start..=end])?), speed))
     }
 
     pub fn stop(&self) { kill(&self.child); }

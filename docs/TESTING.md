@@ -1,0 +1,55 @@
+# Testing filterAssist on a new machine
+
+Use this when moving to another computer. It says what is already known to work, what is not, and what to record.
+
+## What has been verified so far
+
+| Area | Apple Silicon laptop (M5, 16 GB) | Larger Mac | Windows | Linux |
+|---|---|---|---|---|
+| Installers build in GitHub Actions | Yes | Yes | Yes | Yes |
+| App opens, shows a folder's thumbnails | Yes | Not run | Not run | Not run |
+| Scan, facts, previews (JPEG, HEIC, MP4) | Yes | Not run | Not run | Not run |
+| Descriptions with Qwen3.5 2B | Yes, via the command-line tool | Not run | Not run | Not run |
+| Descriptions started from the app's button | Not run | Not run | Not run | Not run |
+| Other models (4B, Gemma, SmolVLM2) | Not run | Not run | Not run | Not run |
+| Real camera RAW files | Not run | Not run | Not run | Not run |
+| Automatic pacing: battery rest | Yes | Not run | Not run | Not run |
+| Automatic pacing: reaction to real heat | Not run | Not run | Not run | Not run |
+| Model manager, detail panel, search, editing | Not clicked through | Not run | Not run | Not run |
+
+Unit tests cover the pacing logic only (`cargo test -p filterassist-core`).
+
+## First ten minutes on any machine
+
+1. Download the installer for the machine from the latest release and open it. On macOS approve it under System Settings, Privacy & Security, Open Anyway. On Windows choose More info, Run anyway.
+2. Download `filterassist-cli` for the machine from the same release and run `filterassist-cli doctor`. Save the output; it records the processor, memory, heat reading, power state and what is installed.
+3. In the app, open Models, download the recommended model, and note how long it takes and whether pausing and continuing works.
+4. Open a small real folder (20 to 50 files, including RAW and a video if possible). Note how long thumbnails take.
+5. Press Describe all. Watch the status bar for pacing messages.
+6. Open `INDEX.md` in the folder and read five descriptions against the actual images.
+
+## Windows specifics
+
+- **Which graphics path ran.** `doctor` shows the build (`vulkan`, `cuda` or `cpu`). If descriptions are wrong or garbled on Vulkan, switch Processor to CPU only in Models, Advanced, and compare. A known upstream report describes wrong image descriptions on some Vulkan drivers.
+- **Fallback.** If the first Describe takes long to start and then works, the GPU build probably failed and the CPU build was fetched. Check `doctor` afterwards; a `llama-…-cpu` folder appears in the data folder's `tools`.
+- **Helper downloads.** `exiftool` for Windows comes from SourceForge, which can be slow. Note if it stalls.
+- **No heat reading.** `doctor` will say heat is not available. Pacing then relies on the model's speed. On a long run, check whether "Resting: the model is slowing down" appears when the fans are loud.
+- **Portable build.** It needs Microsoft's WebView2 runtime, present on Windows 11.
+- **Paths.** Try a folder with spaces and non-English characters in its name.
+
+## Larger Mac specifics
+
+- Run the full comparison there, not on the small laptop: the same folder with Qwen3.5 2B, Qwen3.5 4B and Gemma 4 E4B. Use `filterassist-cli index <folder> --model <id> --redo --pace fast` and note the total time each prints.
+- Then run a long job (several hundred files) on `--pace auto` and watch for the heat messages.
+
+## Tuning the pacing
+
+The thresholds in `crates/core/src/pace.rs` are first guesses. Useful observations:
+
+- Did the machine get uncomfortably hot or loud in automatic mode? At what point in the run?
+- Did it rest when it clearly did not need to?
+- With `doctor` run in a second terminal during a hot run, what did the heat reading say?
+
+## Reporting a problem
+
+Include the `doctor` output, the model used, the pace mode, roughly how many files and of what kind, and the message in the status bar. For a wrong description, include the file's entry from `index.jsonl`.

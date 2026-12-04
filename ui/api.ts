@@ -21,7 +21,7 @@ export interface Model {
 }
 export interface Settings {
   modelId: string | null; backend: 'auto' | 'cuda' | 'cpu'; endpoint: string; endpointModel: string
-  detail: 'brief' | 'standard' | 'rich'; language: string; groupBursts: boolean; gentle: boolean
+  detail: 'brief' | 'standard' | 'rich'; language: string; groupBursts: boolean; pace: 'auto' | 'cool' | 'fast'
   recentFolders: string[]
 }
 export interface AppState {

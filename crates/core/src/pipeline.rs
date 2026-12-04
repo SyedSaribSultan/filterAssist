@@ -3,10 +3,12 @@ use crate::export::write_index;
 use crate::llm::{kill, ChildSlot, Describer};
 use crate::media::{exif_date, frame_name, hamming, kind_of, make_image_previews, make_video_previews, preview_name, quick_hash, read_metadata};
 use crate::models::find_model;
+use crate::pace::{Mode, Pacer};
+use crate::thermal;
 use crate::paths::{abs, thumbs_dir, INDEX_DIR};
 use crate::tools::{ensure_exiftool, ensure_ffmpeg, ExifTool};
 use crate::types::{Analysis, FileRecord, Progress, Settings};
-use crate::util::{iso_seconds, now_iso};
+use crate::util::{iso_seconds, now_iso, LOW_PRIORITY};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -57,6 +59,7 @@ impl Indexer {
     }
 
     pub fn run(&self, opts: &RunOptions) -> Result<()> {
+        LOW_PRIORITY.store(self.settings.pace == "cool", Ordering::Relaxed);
         let result = (|| -> Result<()> {
             self.scan()?;
             let note = self.tool_note();
@@ -171,7 +174,8 @@ impl Indexer {
         if todo.is_empty() { return; }
         let dir = thumbs_dir(&self.root);
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-        let workers = (if self.settings.gentle { 2 } else { 4 }).min(cores.saturating_sub(1)).max(1).min(todo.len());
+        let wanted = match self.settings.pace.as_str() { "cool" => 1, "fast" => 4, _ => 2 };
+        let workers = wanted.min(cores.saturating_sub(1)).max(1).min(todo.len());
         let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
         // The workers borrow only thread-safe pieces (not the database connection held by `self`).
         let (root, emit, stop) = (&self.root, &self.emit, &self.handle.flag);
@@ -259,14 +263,17 @@ impl Indexer {
         describer.start(&note)?;
         let dir = thumbs_dir(&self.root);
         let mut done = 0u64;
+        let mut pacer = Pacer::new(Mode::parse(&self.settings.pace));
         for r in &leaders {
             if self.stopped() { break; }
             let started = Instant::now();
             let mut changed = vec![r.path.clone()];
+            let mut speed = None;
             let frames = r.meta.get("SampledFrames").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
             let images: Vec<PathBuf> = if r.kind == "video" && frames > 0 { (1..=frames).map(|i| dir.join(frame_name(r.id, i))).collect() } else { vec![dir.join(preview_name(r.id))] };
             match describer.describe(&images, r.kind == "video") {
-                Ok(analysis) => {
+                Ok((analysis, tokens_per_second)) => {
+                    speed = tokens_per_second;
                     let stamp = now_iso();
                     self.db.set_analysis(&r.path, &analysis, Some(&describer.label), Some(&stamp), None, false)?;
                     for f in followers.get(&r.id).map(|v| v.as_slice()).unwrap_or(&[]) {
@@ -282,14 +289,23 @@ impl Indexer {
             done += 1;
             (self.emit)(Progress::new("describe", done, total).changed(changed));
             if done % 20 == 0 { self.export(); }
-            // Gentle mode: rest in proportion to the work just done, so fans stay quiet and the machine stays usable.
-            if self.settings.gentle && !self.stopped() {
-                let rest = started.elapsed().mul_f64(0.6).min(Duration::from_secs(8));
-                let until = Instant::now() + rest;
-                while Instant::now() < until && !self.stopped() { std::thread::sleep(Duration::from_millis(100)); }
-            }
+            if done < total && !self.stopped() { self.pace(&mut pacer, started.elapsed(), speed, done, total); }
         }
         Ok(())
+    }
+
+    /// Rest between files as the pacer decides, telling the person why. Waits out a critical heat warning.
+    fn pace(&self, pacer: &mut Pacer, work: Duration, speed: Option<f64>, done: u64, total: u64) {
+        let decision = pacer.next(work, &thermal::read(), speed);
+        if let Some(reason) = decision.reason { (self.emit)(Progress::new("describe", done, total).msg(reason)); }
+        let sleep = |d: Duration| { let until = Instant::now() + d; while Instant::now() < until && !self.stopped() { std::thread::sleep(Duration::from_millis(100)); } };
+        sleep(decision.rest);
+        if decision.hold {
+            // Give the machine up to ten minutes to leave the critical state, checking every few seconds.
+            let give_up = Instant::now() + Duration::from_secs(600);
+            while !self.stopped() && Instant::now() < give_up && thermal::read().heat == Some(thermal::Heat::Critical) { sleep(Duration::from_secs(5)); }
+        }
+        if decision.reason.is_some() { (self.emit)(Progress::new("describe", done, total)); }
     }
 
     fn inherit(&self, path: &str, lead: &FileRecord) {

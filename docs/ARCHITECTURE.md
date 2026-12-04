@@ -1,0 +1,89 @@
+# How filterAssist works
+
+## The pipeline
+
+Opening a folder runs four stages. The first three finish quickly, so the folder is browsable before any AI work starts.
+
+1. **Scan** (`pipeline.rs`). Walks the folder, skipping hidden folders and `.filterassist`. Each file gets a cheap fingerprint: its size plus a hash of the first and last 64 KB. That is how renamed or moved files keep their descriptions and changed files are redone.
+2. **Facts** (`media.rs`). One `exiftool` call per batch of 80 files reads camera, lens, exposure, dimensions, duration, GPS and capture time. The model never guesses these.
+3. **Previews** (`media.rs`). One `ffmpeg` pass per still produces a 1280 px preview, a 420 px thumbnail and a 9x8 grey fingerprint. RAW files use the JPEG the camera embeds, not a full RAW development. Videos get three to six evenly spaced frames. On macOS, `sips` is the fallback decoder.
+4. **Describe** (`llm.rs`). A local `llama-server` process loads the chosen model. Each file's preview (or a clip's frames) is sent with a prompt and a JSON schema, so every answer parses. Near-identical consecutive stills (bursts, brackets) are grouped by fingerprint and described once.
+
+After each stage, and every 20 descriptions, `export.rs` rewrites `INDEX.md` and `index.jsonl`.
+
+## What is stored where
+
+| Location | Contents |
+|---|---|
+| `<folder>/INDEX.md` | Summary plus one entry per file, for agents and people |
+| `<folder>/index.jsonl` | One JSON record per file with all fields |
+| `<folder>/.filterassist/index.db` | SQLite database, the source of truth |
+| `<folder>/.filterassist/thumbs/` | Thumbnails, previews, video frames |
+| Per-user data folder | Models, helper programs, `settings.json` |
+
+The per-user data folder is `~/Library/Application Support/filterAssist` on macOS, `%LOCALAPPDATA%\filterAssist` on Windows and `~/.local/share/filterAssist` on Linux. `FILTERASSIST_HOME` overrides it.
+
+## Decisions and their reasons
+
+**Tauri 2 with a Rust engine.** Installers are 2 to 6 MB. The first version used Electron and a TypeScript engine; it was replaced for size and removed from history.
+
+**llama.cpp as the model runtime.** It is the only runtime that covers every target: Metal on macOS, Vulkan or CUDA on Windows and Linux, CPU everywhere. It runs as a separate `llama-server` process speaking the OpenAI chat API, which also lets users point the app at Ollama or LM Studio instead. MLX is faster on Apple Silicon but macOS-only.
+
+**Helper programs are downloaded, not bundled.** `llama-server`, `ffmpeg` and `exiftool` are fetched on first use from their publishers, at versions pinned in `tools.rs`. That keeps the installer small and keeps their licences separate from ours. If the GPU build of the runtime fails to start (old drivers, memory caps on integrated graphics), the app retries with the CPU build.
+
+**Models are GGUF files from Hugging Face.** The curated list in `models.rs` is all Apache-2.0: SmolVLM2 500M, Qwen3.5 0.8B / 2B / 4B, Gemma 4 E2B / E4B. The recommendation is by memory: 4B at 12 GB and up, 2B at 8 GB, 0.8B below. Any repository with a vision projector file can be added by name.
+
+**The index lives inside the folder.** It travels with the drive and needs no app to read. `INDEX.md` is the entry point for an agent; `index.jsonl` is for searching.
+
+**Search is word matching in the interface.** All records are held in memory, which is instant up to tens of thousands of files. Search by meaning (embeddings) is not built.
+
+## Automatic pacing
+
+Long runs should not overheat a laptop. `pace.rs` decides how long to rest after each file; `thermal.rs` supplies what the system reports.
+
+**Signals**
+
+| Signal | macOS | Windows | Linux |
+|---|---|---|---|
+| System heat level | Yes: the public thermal state (normal, warm, hot, critical) | No: not available without admin rights | Yes: hottest thermal zone |
+| On battery, low-power mode | Yes | Yes | Battery only |
+| Model generation speed | Yes | Yes | Yes |
+
+The model's speed is the universal signal. `llama-server` reports tokens per second for each reply. The first three files set a baseline; after that, a smoothed speed below 80% of the best seen counts as warm and below 60% as hot. This is what thermal throttling looks like from inside, and it needs no sensor.
+
+**Control**
+
+Rest time is a multiple of the time just spent working, capped at 30 seconds. After each file:
+
+- normal: the multiple falls by 0.1
+- warm: it rises by 0.25
+- hot: it rises by 0.75, to at least 1.0
+- critical: maximum, and the run holds until the system leaves the critical state (up to ten minutes)
+
+It rises faster than it falls on purpose.
+
+**Modes** (the `pace` setting)
+
+| Mode | Behaviour |
+|---|---|
+| `auto` (default) | Starts at 0.25, adapts as above; on battery or in low-power mode the multiple never drops below 0.75 |
+| `cool` | Never below 1.0; one preview worker; helper programs run at background priority |
+| `fast` | No rest unless the machine is hot or critical; four preview workers |
+
+Thread count is set once when the model loads. It matters only for the CPU build of the runtime (a quarter, half or three quarters of the logical cores for cool, auto and fast); on a graphics chip it is fixed low.
+
+**Not tuned yet.** The thresholds above are first guesses. They have only been exercised on one Apple Silicon laptop on a short run. See `TESTING.md` for what to watch.
+
+**No admin rights are requested.** Raw temperatures and power draw in watts would need them on macOS and Windows. The owner is open to an optional permission prompt; it was left out until testing shows the current signals are not enough.
+
+## Status
+
+Built: the full pipeline, the viewer, the model manager, automatic pacing, the command-line tool, installers for five targets.
+
+Not built:
+
+- search by meaning
+- audio transcripts and scene detection for video
+- Blackmagic RAW and RED raw decoding (they get facts only)
+- signed and notarised installers, auto-update
+- a stall timeout on downloads (a silent connection is not detected; pause and continue works)

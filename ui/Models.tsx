@@ -82,7 +82,7 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
             <label>Length<select value={s.detail} onChange={(e) => patch({ detail: e.target.value as Settings['detail'] })}><option value="brief">Brief (1–2 sentences)</option><option value="standard">Standard (3–5 sentences)</option><option value="rich">Rich (6–10 sentences)</option></select></label>
             <label>Language<input value={s.language} onChange={(e) => patch({ language: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={s.groupBursts} onChange={(e) => patch({ groupBursts: e.target.checked })} />Describe near-identical frames once (bursts, brackets)</label>
-            <label className="check"><input type="checkbox" checked={s.gentle} onChange={(e) => patch({ gentle: e.target.checked })} />Gentle mode: fewer threads and rest gaps, to keep the computer cool</label>
+            <label>Pace<select value={s.pace} onChange={(e) => patch({ pace: e.target.value as Settings['pace'] })}><option value="auto">Automatic: adapts to heat, battery and model speed</option><option value="cool">Cool and quiet: always rests, background priority</option><option value="fast">Full speed: rests only if the computer gets hot</option></select></label>
           </div>
 
           <h3>Advanced</h3>

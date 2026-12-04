@@ -100,8 +100,8 @@ pub struct Settings {
     pub detail: String,
     pub language: String,
     pub group_bursts: bool,
-    /// Fewer threads and rest gaps between files, to keep the machine cool and usable.
-    pub gentle: bool,
+    /// How hard to work the machine: "auto" (adapts to heat and power) | "cool" | "fast".
+    pub pace: String,
     pub custom_models: Vec<ModelEntry>,
     pub recent_folders: Vec<String>,
 }
@@ -116,7 +116,7 @@ impl Default for Settings {
             detail: "standard".into(),
             language: "English".into(),
             group_bursts: true,
-            gentle: true,
+            pace: "auto".into(),
             custom_models: vec![],
             recent_folders: vec![],
         }

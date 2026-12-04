@@ -182,12 +182,14 @@ export function App() {
           {error ? <span className="err" title={error}>{error.split('\n')[0]}</span>
             : running && progress ? (
               <>
-                <span>{progress.message && progress.stage === 'tools' ? progress.message : STAGE_LABEL[progress.stage]}{progress.total > 1 && progress.stage !== 'tools' ? ` ${progress.done} of ${progress.total}` : ''}</span>
+                <span>{progress.message && progress.stage === 'tools' ? progress.message : STAGE_LABEL[progress.stage]}{progress.total > 1 && progress.stage !== 'tools' ? ` ${progress.done} of ${progress.total}` : ''}{progress.message && progress.stage === 'describe' ? ` · ${progress.message}` : ''}</span>
                 <div className="meter"><div style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} /></div>
               </>
             ) : <span>{visible.length === total ? `${total} files` : `${visible.length} of ${total} files`} · {described} described{problems ? ` · ${problems} with problems` : ''}</span>}
           <div className="spacer" />
-          <label className="check" title="Uses fewer processor threads and rests between files so the computer stays cool and usable. Slower."><input type="checkbox" checked={app.settings.gentle} onChange={(e) => fa.invoke<AppState>('settings', { gentle: e.target.checked }).then(setApp)} />Gentle mode</label>
+          <select className="pace" value={app.settings.pace} onChange={(e) => fa.invoke<AppState>('settings', { pace: e.target.value }).then(setApp)} title="How hard to work the computer. Automatic watches heat, battery and the model's speed, and rests between files when needed. Changes apply to the next run.">
+            <option value="auto">Pace: automatic</option><option value="cool">Pace: cool and quiet</option><option value="fast">Pace: full speed</option>
+          </select>
           <span className="hint">Space preview · ←→ move · {mac ? '⌘' : 'Ctrl+'}F search</span>
         </footer>
       )}

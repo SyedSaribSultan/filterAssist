@@ -67,7 +67,7 @@ All curated models are Apache-2.0 licensed and run through llama.cpp.
 
 You can also paste any Hugging Face repository that holds GGUF files with a vision projector, or point the app at a server you already run (Ollama, LM Studio, or anything that speaks the OpenAI chat API).
 
-**Gentle mode** (on by default) uses fewer processor threads and rests between files, so a long run does not heat the machine or slow down other work. Turn it off for maximum speed.
+**Automatic pacing** keeps long runs from overheating the computer. The app watches the system's heat level where one is available, whether it is on battery, and the model's own speed, and rests between files when needed, telling you why in the status bar. You can switch to *Cool and quiet* (always rests) or *Full speed* (rests only when hot). No administrator rights are needed.
 
 Graphics acceleration: Metal on Mac; Vulkan on Windows and Linux with an automatic fall back to CPU; NVIDIA CUDA is available as an option in the Models panel.
 
@@ -81,7 +81,9 @@ filterassist-cli pull qwen3.5-4b         # download one
 filterassist-cli index /path/to/folder   # index a folder
 ```
 
-Options for `index`: `--no-describe` (facts and thumbnails only), `--model <id>`, `--redo`, `--fast` (gentle mode off).
+Options for `index`: `--no-describe` (facts and thumbnails only), `--model <id>`, `--pace auto|cool|fast`, `--redo`.
+
+`filterassist-cli doctor` prints what the machine reports (processor, memory, heat reading, power, installed models), which is the first thing to include in a bug report.
 
 ## Develop
 
@@ -91,6 +93,7 @@ Requires [Rust](https://rustup.rs) and Node.js 22 or newer. Linux also needs the
 npm install
 npm run dev        # run the app with live reload
 npm run build      # build an installer for this computer into target/release/bundle
+cargo test -p filterassist-core
 cargo run -p filterassist-cli -- index /path/to/folder
 ```
 
@@ -102,6 +105,8 @@ Layout:
 - `crates/cli`: the command-line tool.
 - `src-tauri`: the desktop shell (Tauri 2).
 - `ui`: the interface (React).
+
+How it works and why is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). What has been tested on which machine, and the checklist for a new one, is in [docs/TESTING.md](docs/TESTING.md).
 
 Set `FILTERASSIST_HOME` to keep models and helper programs somewhere other than the default per-user application folder, for example on an external drive.
 

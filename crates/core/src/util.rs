@@ -6,6 +6,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// When set, helper programs (ffmpeg, exiftool) run at background priority to keep the machine cool and responsive.
+pub static LOW_PRIORITY: AtomicBool = AtomicBool::new(false);
+
 pub struct RunResult { pub code: i32, pub stdout: Vec<u8>, pub stderr: String }
 
 /// Build a command that never flashes a console window on Windows.
@@ -22,7 +25,16 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 
 /// Run a program and collect its output. No shell is involved, so odd file names are safe.
 pub fn run<S: AsRef<std::ffi::OsStr>>(program: impl AsRef<std::ffi::OsStr>, args: &[S], timeout: Duration) -> RunResult {
-    let mut cmd = command(program);
+    let low = LOW_PRIORITY.load(Ordering::Relaxed);
+    // macOS: background quality-of-service moves the work to the efficiency cores. Linux: plain niceness.
+    let mut cmd = if low && cfg!(target_os = "macos") { let mut c = command("taskpolicy"); c.arg("-b").arg(program.as_ref()); c }
+        else if low && cfg!(target_os = "linux") { let mut c = command("nice"); c.args(["-n", "10"]).arg(program.as_ref()); c }
+        else { command(program.as_ref()) };
+    #[cfg(windows)]
+    if low {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    }
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
