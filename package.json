@@ -1,6 +1,6 @@
 {
   "name": "filterassist",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Local AI indexing for photo and video folders, readable by people and AI agents.",
   "license": "MIT",

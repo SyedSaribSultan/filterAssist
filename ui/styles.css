@@ -76,7 +76,7 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0 6px 0 0; }
 .detail { width: 380px; flex: none; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .detail-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); }
 .detail-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.detail-scroll { overflow-y: auto; padding: 14px 16px 24px; user-select: text; }
+.detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 24px; user-select: text; }
 .stage { background: var(--tile); border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; }
 .stage img, .stage video { max-width: 100%; max-height: 300px; display: block; }
 .stage img { cursor: zoom-in; }
@@ -125,10 +125,10 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0 6px 0 0; }
 .lightbox-info p { margin-top: 4px; color: rgba(255, 255, 255, 0.86); max-width: 1000px; }
 
 .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 30; display: grid; place-items: center; padding: 24px; }
-.modal { width: min(760px, 100%); max-height: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35); }
-.modal-head { display: flex; justify-content: space-between; gap: 16px; padding: 18px 16px 14px 22px; border-bottom: 1px solid var(--line); }
+.modal { width: min(760px, 100%); max-height: calc(100vh - 48px); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35); }
+.modal-head { flex: none; display: flex; justify-content: space-between; gap: 16px; padding: 18px 16px 14px 22px; border-bottom: 1px solid var(--line); }
 .modal-head h2 { font-size: 18px; margin-bottom: 2px; }
-.modal-scroll { overflow-y: auto; padding: 16px 22px 24px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
+.modal-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 24px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
 .modal-scroll h3 { font-size: 13px; margin-top: 14px; }
 .modal-scroll .row input { flex: 1; }
 .models { display: flex; flex-direction: column; gap: 8px; }
@@ -147,3 +147,4 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0 6px 0 0; }
 .toast { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px; z-index: 50; font-weight: 500; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+.modal-scroll > * { flex: none; }
