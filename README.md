@@ -1,0 +1,110 @@
+# filterAssist
+
+Turn a folder of photos and videos into something an AI agent can read.
+
+filterAssist runs a small vision model on your own computer. It looks at every file in a folder, reads the technical details, writes a description of what each one shows, and saves the result as plain files next to your media. You get a fast viewer to browse and search the shoot, and an agent such as Claude gets an index it can read instead of opening hundreds of images.
+
+No account. No cloud. Nothing leaves your machine.
+
+## Download
+
+Get the latest build for your computer from the [Releases page](../../releases). The app itself is only a few megabytes.
+
+| Computer | File |
+|---|---|
+| Mac (Apple Silicon) | `filterAssist_…_aarch64.dmg` |
+| Mac (Intel) | `filterAssist_…_x64.dmg` |
+| Windows | `filterAssist_…_x64-setup.exe` (installer) or `filterAssist-portable-windows-x64.exe` (no install) |
+| Windows on ARM | `filterAssist_…_arm64-setup.exe` |
+| Linux | `filterAssist_…_amd64.AppImage` or `.deb` |
+
+The builds are not signed yet, so the first launch needs one extra step:
+
+- **Mac:** open the app, dismiss the warning, then go to System Settings → Privacy & Security and click **Open Anyway**.
+- **Windows:** on the SmartScreen warning click **More info → Run anyway**.
+
+Windows 10 machines that have never installed Microsoft's WebView2 runtime get it automatically from the installer; the portable build needs it to be present already (Windows 11 always has it).
+
+## How it works
+
+1. **Choose a folder.** Thumbnails and file details appear within seconds.
+2. **Download a model** from the Models panel. The app suggests one that suits your computer's memory.
+3. **Describe all.** The model works through the folder in the background. You can stop and continue at any time; finished work is kept.
+
+On first use the app downloads three helper programs (about 60–120 MB in total): the llama.cpp runtime, ffmpeg and exiftool.
+
+## What it writes into your folder
+
+| File | What it is |
+|---|---|
+| `INDEX.md` | An overview of the shoot and one entry per file: facts plus description. Give this to an agent first. |
+| `index.jsonl` | The same records as one JSON object per line, with tags, visible text, shot type, setting, lighting, colours, people count and full metadata. Easy to grep. |
+| `.filterassist/` | The app's database and thumbnails. Safe to delete; it will be rebuilt. |
+
+The index lives inside the folder, so it travels with the drive. Renamed and moved files keep their descriptions; changed files are redone; unchanged files are never processed twice.
+
+To hand a shoot to an agent, press **Copy for agent** and paste the result into your conversation.
+
+## Formats
+
+- **Photos:** JPEG, PNG, WebP, TIFF, HEIC/HEIF, AVIF, PSD, GIF, BMP, JPEG 2000, EXR and more.
+- **RAW:** Canon, Nikon, Sony, Fujifilm, Olympus/OM, Panasonic, Pentax, Leica, Hasselblad, Phase One, DNG and others. The app uses the preview the camera embeds in the RAW file.
+- **Video:** MP4, MOV, MKV, WebM, AVI, MXF, MTS and other formats ffmpeg can decode. Several frames are sampled across each clip and described together.
+- **Not yet:** Blackmagic RAW (`.braw`) and RED (`.r3d`) get file details only, because decoding them needs the camera makers' own software kits.
+
+## Models
+
+All curated models are Apache-2.0 licensed and run through llama.cpp.
+
+| Model | Download | Suits |
+|---|---|---|
+| SmolVLM2 500M | 0.5 GB | Very old or low-memory machines; short captions |
+| Qwen3.5 0.8B | 1.0 GB | 4–8 GB memory |
+| Qwen3.5 2B | 2.0 GB | 8 GB memory; lightest model with properly detailed descriptions |
+| Qwen3.5 4B | 3.4 GB | 12–16 GB memory; the default recommendation |
+| Gemma 4 E2B | 3.4 GB | 8 GB memory; an alternative to Qwen |
+| Gemma 4 E4B | 5.2 GB | 16 GB memory and up |
+
+You can also paste any Hugging Face repository that holds GGUF files with a vision projector, or point the app at a server you already run (Ollama, LM Studio, or anything that speaks the OpenAI chat API).
+
+**Gentle mode** (on by default) uses fewer processor threads and rests between files, so a long run does not heat the machine or slow down other work. Turn it off for maximum speed.
+
+Graphics acceleration: Metal on Mac; Vulkan on Windows and Linux with an automatic fall back to CPU; NVIDIA CUDA is available as an option in the Models panel.
+
+## Command line
+
+The same engine ships as a single small program, `filterassist-cli`, for scripts and agents. Download it from the release, or build it yourself:
+
+```
+filterassist-cli models                  # list models
+filterassist-cli pull qwen3.5-4b         # download one
+filterassist-cli index /path/to/folder   # index a folder
+```
+
+Options for `index`: `--no-describe` (facts and thumbnails only), `--model <id>`, `--redo`, `--fast` (gentle mode off).
+
+## Develop
+
+Requires [Rust](https://rustup.rs) and Node.js 22 or newer. Linux also needs the WebKitGTK development packages listed in `.github/workflows/build.yml`.
+
+```
+npm install
+npm run dev        # run the app with live reload
+npm run build      # build an installer for this computer into target/release/bundle
+cargo run -p filterassist-cli -- index /path/to/folder
+```
+
+Every push builds Mac, Windows and Linux packages in GitHub Actions; find them under the run's **Artifacts**. Pushing a tag such as `v0.2.0` also attaches them to a release.
+
+Layout:
+
+- `crates/core`: the engine (Rust, no interface code).
+- `crates/cli`: the command-line tool.
+- `src-tauri`: the desktop shell (Tauri 2).
+- `ui`: the interface (React).
+
+Set `FILTERASSIST_HOME` to keep models and helper programs somewhere other than the default per-user application folder, for example on an external drive.
+
+## Licence
+
+MIT. The helper programs and models are downloaded from their own publishers under their own licences (llama.cpp MIT, ffmpeg LGPL/GPL, exiftool Artistic/GPL, models Apache-2.0).

@@ -1,0 +1,71 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, label: mac-apple-silicon }
+          - { os: macos-latest, target: x86_64-apple-darwin, label: mac-intel }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, label: windows-x64 }
+          - { os: windows-latest, target: aarch64-pc-windows-msvc, label: windows-arm64 }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, label: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - name: Build the app
+        run: npx tauri build --target ${{ matrix.target }}
+      - name: Build the command-line tool
+        run: cargo build --release -p filterassist-cli --target ${{ matrix.target }}
+      - name: Collect downloads
+        shell: bash
+        run: |
+          mkdir -p release
+          out="target/${{ matrix.target }}/release"
+          for f in "$out"/bundle/dmg/*.dmg "$out"/bundle/nsis/*.exe "$out"/bundle/appimage/*.AppImage "$out"/bundle/deb/*.deb; do
+            [ -e "$f" ] && cp "$f" release/
+          done
+          if [ -e "$out/filterassist.exe" ]; then
+            cp "$out/filterassist.exe" "release/filterAssist-portable-${{ matrix.label }}.exe"
+            cp "$out/filterassist-cli.exe" "release/filterassist-cli-${{ matrix.label }}.exe"
+          else
+            cp "$out/filterassist-cli" "release/filterassist-cli-${{ matrix.label }}"
+          fi
+          ls -la release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: filterAssist-${{ matrix.label }}
+          path: release/*
+          if-no-files-found: error
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*

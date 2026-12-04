@@ -1,0 +1,13 @@
+[package]
+name = "filterassist-cli"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "filterassist-cli"
+path = "src/main.rs"
+
+[dependencies]
+filterassist-core = { path = "../core" }
+anyhow = "1"

@@ -1,0 +1,311 @@
+use crate::db::IndexDb;
+use crate::export::write_index;
+use crate::llm::{kill, ChildSlot, Describer};
+use crate::media::{exif_date, frame_name, hamming, kind_of, make_image_previews, make_video_previews, preview_name, quick_hash, read_metadata};
+use crate::models::find_model;
+use crate::paths::{abs, thumbs_dir, INDEX_DIR};
+use crate::tools::{ensure_exiftool, ensure_ffmpeg, ExifTool};
+use crate::types::{Analysis, FileRecord, Progress, Settings};
+use crate::util::{iso_seconds, now_iso};
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const SKIP_DIRS: &[&str] = &[INDEX_DIR, "node_modules", "$RECYCLE.BIN", "System Volume Information"];
+
+pub type Emit = Arc<dyn Fn(Progress) + Send + Sync>;
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct RunOptions {
+    pub describe: bool,
+    pub redescribe: bool,
+    pub only: Option<Vec<String>>,
+}
+
+/// Lets another thread stop a running index: sets the flag and ends the model process.
+#[derive(Clone, Default)]
+pub struct StopHandle { pub flag: Arc<AtomicBool>, pub child: ChildSlot }
+impl StopHandle {
+    pub fn stop(&self) { self.flag.store(true, Ordering::Relaxed); kill(&self.child); }
+}
+
+pub struct Indexer {
+    pub root: PathBuf,
+    settings: Settings,
+    emit: Emit,
+    pub handle: StopHandle,
+    db: IndexDb,
+}
+
+impl Indexer {
+    pub fn new(root: &Path, settings: Settings, emit: Emit) -> Result<Self> {
+        let root = root.to_path_buf();
+        let db = IndexDb::open(&root)?;
+        Ok(Indexer { root, settings, emit, handle: StopHandle::default(), db })
+    }
+    fn stopped(&self) -> bool { self.handle.flag.load(Ordering::Relaxed) }
+    pub fn records(&self) -> Vec<FileRecord> { self.db.all() }
+    fn tool_note(&self) -> impl Fn(&str, u64, u64) + Sync {
+        let emit = self.emit.clone();
+        move |label: &str, r: u64, t: u64| emit(Progress::new("tools", r, t).msg(format!("Downloading {}", label.to_lowercase())))
+    }
+
+    pub fn run(&self, opts: &RunOptions) -> Result<()> {
+        let result = (|| -> Result<()> {
+            self.scan()?;
+            let note = self.tool_note();
+            let exif = ensure_exiftool(&note)?;
+            let ffmpeg = ensure_ffmpeg(&note)?;
+            self.metadata(&exif)?;
+            self.previews(&ffmpeg, &exif);
+            if self.settings.group_bursts { self.group(); }
+            self.export();
+            if opts.describe && !self.stopped() { self.describe(opts)?; }
+            Ok(())
+        })();
+        kill(&self.handle.child);
+        self.export();
+        result
+    }
+
+    /// Stage 1: find media, detect new / changed / moved / deleted files.
+    fn scan(&self) -> Result<()> {
+        (self.emit)(Progress::new("scan", 0, 0).msg("Looking for photos and videos"));
+        struct Found { rel: String, abs: PathBuf, size: u64, mtime: i64 }
+        let mut found: Vec<Found> = vec![];
+        let mut stack = vec![self.root.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else { continue };
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) { continue; }
+                let p = e.path();
+                let Ok(md) = fs::metadata(&p) else { continue };
+                if md.is_dir() { stack.push(p); continue; }
+                if !md.is_file() || md.len() == 0 || kind_of(&p).is_none() { continue; }
+                let Ok(rel) = p.strip_prefix(&self.root) else { continue };
+                let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+                found.push(Found { rel, abs: p, size: md.len(), mtime });
+            }
+        }
+        let known: HashMap<String, FileRecord> = self.db.all().into_iter().map(|r| (r.path.clone(), r)).collect();
+        let seen: HashSet<&str> = found.iter().map(|f| f.rel.as_str()).collect();
+        let mut missing: HashMap<String, FileRecord> = known.values().filter(|r| !seen.contains(r.path.as_str())).map(|r| (r.qhash.clone(), r.clone())).collect();
+        self.db.begin();
+        for f in &found {
+            let old = known.get(&f.rel);
+            if let Some(o) = old { if o.size == f.size as i64 && o.mtime == f.mtime { continue; } }
+            let Ok(qhash) = quick_hash(&f.abs, f.size) else { continue };
+            let name = f.rel.rsplit('/').next().unwrap_or(&f.rel).to_string();
+            match old {
+                Some(o) if o.qhash != qhash => self.db.reset(&f.rel, f.size as i64, f.mtime, &qhash)?,
+                Some(_) => self.db.touch(&f.rel, f.mtime)?,
+                None => match missing.remove(&qhash) {
+                    Some(moved) => self.db.rename(&moved.path, &f.rel, &name, f.mtime)?,
+                    None => {
+                        let ext = f.abs.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                        self.db.insert(&f.rel, &name, &ext, kind_of(&f.abs).unwrap_or("image"), f.size as i64, f.mtime, &qhash)?
+                    }
+                },
+            }
+        }
+        let thumbs = thumbs_dir(&self.root);
+        for gone in missing.values() {
+            self.db.remove(&gone.path)?;
+            if let Ok(entries) = fs::read_dir(&thumbs) {
+                for e in entries.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if n.starts_with(&format!("{}.", gone.id)) || n.starts_with(&format!("{}_", gone.id)) { let _ = fs::remove_file(e.path()); }
+                }
+            }
+        }
+        self.db.commit();
+        let n = found.len() as u64;
+        (self.emit)(Progress::new("scan", n, n).msg(format!("{n} media files")).changed(vec!["*".into()]));
+        Ok(())
+    }
+
+    /// Stage 2: hard facts from the files themselves.
+    fn metadata(&self, exif: &ExifTool) -> Result<()> {
+        let todo = self.db.query("meta_done = 0");
+        let total = todo.len() as u64;
+        let mut done = 0u64;
+        for batch in todo.chunks(80) {
+            if self.stopped() { break; }
+            let files: Vec<PathBuf> = batch.iter().map(|r| abs(&self.root, &r.path)).collect();
+            let metas = read_metadata(exif, &files);
+            self.db.begin();
+            for (r, m) in batch.iter().zip(metas) {
+                let get = |k: &str| m.get(k);
+                let int = |k: &str| get(k).and_then(|v| v.as_f64()).map(|n| n.round() as i64);
+                let swap = if r.kind != "video" { matches!(int("Orientation"), Some(5..=8)) } else { matches!(int("Rotation").map(|n| n.abs()), Some(90) | Some(270)) };
+                let (w, h) = (int("ImageWidth"), int("ImageHeight"));
+                let (w, h) = if swap { (h, w) } else { (w, h) };
+                let duration = get("Duration").and_then(|v| v.as_f64()).map(|d| (d * 100.0).round() / 100.0);
+                let taken = exif_date(get("DateTimeOriginal")).or_else(|| exif_date(get("CreateDate"))).or_else(|| exif_date(get("MediaCreateDate")));
+                let text = |k: &str| get(k).and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                let camera = match (text("Make"), text("Model")) {
+                    (Some(make), Some(model)) => Some(if model.to_lowercase().starts_with(&make.to_lowercase()) { model } else { format!("{make} {model}") }),
+                    (a, b) => a.or(b),
+                };
+                let lens = text("LensModel").or_else(|| text("Lens"));
+                self.db.set_meta(&r.path, &Value::Object(m), w, h, duration, taken.as_deref(), camera.as_deref(), lens.as_deref())?;
+            }
+            self.db.commit();
+            done += batch.len() as u64;
+            (self.emit)(Progress::new("metadata", done, total).changed(batch.iter().map(|r| r.path.clone()).collect()));
+        }
+        Ok(())
+    }
+
+    /// Stage 3: thumbnails, previews, video frames. After this the folder is fully browsable.
+    fn previews(&self, ffmpeg: &Path, exif: &ExifTool) {
+        let todo = self.db.query("preview_done = 0");
+        if todo.is_empty() { return; }
+        let dir = thumbs_dir(&self.root);
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let workers = (if self.settings.gentle { 2 } else { 4 }).min(cores.saturating_sub(1)).max(1).min(todo.len());
+        let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        // The workers borrow only thread-safe pieces (not the database connection held by `self`).
+        let (root, emit, stop) = (&self.root, &self.emit, &self.handle.flag);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    // Each worker uses its own connection; SQLite serialises the short writes.
+                    let Ok(db) = IndexDb::open(root) else { return };
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= todo.len() || stop.load(Ordering::Relaxed) { break; }
+                        let r = &todo[i];
+                        let file = abs(root, &r.path);
+                        let res = if r.kind == "video" { make_video_previews(ffmpeg, &file, &dir, r.id, r.duration.unwrap_or(0.0)) }
+                            else { make_image_previews(ffmpeg, exif, &file, &r.kind, &dir, r.id, r.meta.get("Orientation").and_then(|v| v.as_i64()).unwrap_or(1)) };
+                        let mut meta = r.meta.clone();
+                        if res.frames > 0 { if let Some(o) = meta.as_object_mut() { o.insert("SampledFrames".into(), json!(res.frames)); } }
+                        let status = if !res.ok { "error" } else if r.status == "new" { "ready" } else { r.status.as_str() };
+                        let error = if res.ok { None } else { Some("This file could not be read. It may be damaged or in a format that is not supported yet.") };
+                        let _ = db.set_preview(&r.path, res.ok, res.phash.as_deref(), &meta, status, error);
+                        let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        emit(Progress::new("previews", d as u64, todo.len() as u64).changed(vec![r.path.clone()]));
+                    }
+                });
+            }
+        });
+    }
+
+    /// Bursts and brackets: consecutive near-identical stills get one description between them.
+    fn group(&self) {
+        let mut stills = self.db.query("kind != 'video' AND phash IS NOT NULL");
+        stills.sort_by(|a, b| a.taken_at.clone().unwrap_or_default().cmp(&b.taken_at.clone().unwrap_or_default()).then(a.path.cmp(&b.path)));
+        let parent = |p: &str| p.rfind('/').map(|i| p[..i].to_string()).unwrap_or_default();
+        let mut leader: Option<&FileRecord> = None;
+        self.db.begin();
+        for r in &stills {
+            let same = leader.map(|l| {
+                let close = match (l.taken_at.as_deref().and_then(iso_seconds), r.taken_at.as_deref().and_then(iso_seconds)) {
+                    (Some(a), Some(b)) => (a - b).abs() <= 10,
+                    _ => parent(&l.path) == parent(&r.path),
+                };
+                close && hamming(l.phash.as_deref().unwrap_or(""), r.phash.as_deref().unwrap_or("")) <= 5
+            }).unwrap_or(false);
+            let gid = if same { leader.unwrap().id } else { leader = Some(r); r.id };
+            if r.group_id != Some(gid) { let _ = self.db.set_group(&r.path, gid); }
+        }
+        self.db.commit();
+    }
+
+    /// Stage 4: the vision model writes a description per file (or per burst).
+    fn describe(&self, opts: &RunOptions) -> Result<()> {
+        let only: Option<HashSet<&str>> = opts.only.as_ref().map(|v| v.iter().map(|s| s.as_str()).collect());
+        let all: Vec<FileRecord> = self.db.query("has_thumb = 1").into_iter().filter(|r| {
+            only.as_ref().map(|o| o.contains(r.path.as_str())).unwrap_or(true)
+                && (if opts.redescribe { !r.edited || only.is_some() } else { r.analysis.is_none() })
+        }).collect();
+        if all.is_empty() { return Ok(()); }
+
+        let mut followers: HashMap<i64, Vec<FileRecord>> = HashMap::new();
+        let mut leaders: Vec<FileRecord> = vec![];
+        for r in all {
+            match r.group_id {
+                Some(g) if only.is_none() && r.kind != "video" && g != r.id => followers.entry(g).or_default().push(r),
+                _ => leaders.push(r),
+            }
+        }
+        // A follower whose leader is already described just inherits; one whose leader is absent leads itself.
+        let leader_ids: HashSet<i64> = leaders.iter().map(|r| r.id).collect();
+        let orphaned: Vec<i64> = followers.keys().filter(|g| !leader_ids.contains(g)).copied().collect();
+        let mut inherited: Vec<String> = vec![];
+        for gid in orphaned {
+            let list = followers.remove(&gid).unwrap_or_default();
+            match self.db.get_id(gid).filter(|l| l.analysis.is_some()) {
+                Some(lead) => for f in list { self.inherit(&f.path, &lead); inherited.push(f.path); },
+                None => leaders.extend(list),
+            }
+        }
+        if leaders.is_empty() { (self.emit)(Progress::new("describe", 1, 1).changed(inherited)); return Ok(()); }
+        leaders.sort_by(|a, b| a.path.cmp(&b.path));
+
+        let total = leaders.len() as u64;
+        (self.emit)(Progress::new("describe", 0, total).msg("Loading the model").changed(inherited));
+        let mut describer = Describer::new(self.settings.clone(), find_model(&self.settings, self.settings.model_id.as_deref()), self.handle.child.clone());
+        let note = self.tool_note();
+        describer.start(&note)?;
+        let dir = thumbs_dir(&self.root);
+        let mut done = 0u64;
+        for r in &leaders {
+            if self.stopped() { break; }
+            let started = Instant::now();
+            let mut changed = vec![r.path.clone()];
+            let frames = r.meta.get("SampledFrames").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let images: Vec<PathBuf> = if r.kind == "video" && frames > 0 { (1..=frames).map(|i| dir.join(frame_name(r.id, i))).collect() } else { vec![dir.join(preview_name(r.id))] };
+            match describer.describe(&images, r.kind == "video") {
+                Ok(analysis) => {
+                    let stamp = now_iso();
+                    self.db.set_analysis(&r.path, &analysis, Some(&describer.label), Some(&stamp), None, false)?;
+                    for f in followers.get(&r.id).map(|v| v.as_slice()).unwrap_or(&[]) {
+                        let _ = self.db.set_analysis(&f.path, &analysis, Some(&describer.label), Some(&stamp), Some(&r.path), false);
+                        changed.push(f.path.clone());
+                    }
+                }
+                Err(e) => {
+                    if self.stopped() { break; }
+                    let _ = self.db.set_error(&r.path, &e.to_string().chars().take(300).collect::<String>());
+                }
+            }
+            done += 1;
+            (self.emit)(Progress::new("describe", done, total).changed(changed));
+            if done % 20 == 0 { self.export(); }
+            // Gentle mode: rest in proportion to the work just done, so fans stay quiet and the machine stays usable.
+            if self.settings.gentle && !self.stopped() {
+                let rest = started.elapsed().mul_f64(0.6).min(Duration::from_secs(8));
+                let until = Instant::now() + rest;
+                while Instant::now() < until && !self.stopped() { std::thread::sleep(Duration::from_millis(100)); }
+            }
+        }
+        Ok(())
+    }
+
+    fn inherit(&self, path: &str, lead: &FileRecord) {
+        if let Some(a) = &lead.analysis { let _ = self.db.set_analysis(path, a, lead.model.as_deref(), lead.described_at.as_deref(), Some(&lead.path), false); }
+    }
+
+    pub fn export(&self) {
+        let _ = write_index(&self.root, &self.db.all());
+        (self.emit)(Progress::new("export", 1, 1));
+    }
+}
+
+/// A person corrected a description: keep it and protect it from being overwritten.
+pub fn edit(root: &Path, path: &str, analysis: &Analysis) -> Result<Option<FileRecord>> {
+    let db = IndexDb::open(root)?;
+    db.set_analysis(path, analysis, None, None, None, true)?;
+    let _ = write_index(root, &db.all());
+    Ok(db.get(path))
+}
