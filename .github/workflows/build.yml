@@ -59,7 +59,9 @@ jobs:
             cp "$out/filterassist-cli" "release/filterassist-cli-${{ matrix.label }}"
           fi
           ls -la release
+      # Tagged builds go to the release instead, so the same files are not stored twice.
       - uses: actions/upload-artifact@v4
+        if: "!startsWith(github.ref, 'refs/tags/v')"
         with:
           name: filterAssist-${{ matrix.label }}
           path: release/*
