@@ -18,6 +18,8 @@ export interface Model {
   id: string; name: string; family: string; repo: string; file: string; mmproj: string
   sizeMB: number; minRamGB: number; license: string; video: boolean; blurb: string; tier: string
   custom: boolean; installed: boolean
+  /** Measured on this computer: by the check after download, or by the last describe run. */
+  speed: { secondsPerPhoto: number; photos: number; source: 'check' | 'run' } | null
 }
 export interface Settings {
   modelId: string | null; backend: 'auto' | 'cuda' | 'cpu'; endpoint: string; endpointModel: string
@@ -28,6 +30,7 @@ export interface AppState {
   settings: Settings
   hardware: { ramGB: number; cores: number; platform: string; arch: string; cpu: string }
   recommended: string
+  recommendedReason: string
   root: string | null
   running: boolean
   debug: boolean

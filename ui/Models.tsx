@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { fa, type AppState, type Settings } from './api'
 
-interface Dl { received?: number; total?: number; error?: string }
+interface Dl { received?: number; total?: number; error?: string; checking?: boolean }
+
+const seconds = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s per photo on this computer`
 
 export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: AppState) => void; onClose: () => void }) {
   const [dl, setDl] = useState<Record<string, Dl>>({})
@@ -11,11 +13,11 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
   const s = app.settings
   const patch = (p: Partial<Settings>) => fa.invoke<AppState>('settings', p).then(setApp)
 
-  useEffect(() => fa.on('model-progress', (p: { id: string; received?: number; total?: number; done?: boolean; error?: string }) => {
+  useEffect(() => fa.on('model-progress', (p: { id: string; received?: number; total?: number; done?: boolean; error?: string; checking?: boolean }) => {
     setDl((prev) => {
       const next = { ...prev }
       if (p.done) delete next[p.id]
-      else next[p.id] = { received: p.received ?? prev[p.id]?.received, total: p.total ?? prev[p.id]?.total, error: p.error }
+      else next[p.id] = { received: p.received ?? prev[p.id]?.received, total: p.total ?? prev[p.id]?.total, error: p.error, checking: p.checking }
       return next
     })
     if (p.done) fa.invoke<AppState>('state').then(setApp)
@@ -39,7 +41,8 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
           <div className="models">
             {app.models.map((m) => {
               const d = dl[m.id]
-              const active = d && !d.error
+              const checking = !!d?.checking
+              const active = d && !d.error && !checking
               const tooBig = m.minRamGB > app.hardware.ramGB
               const selected = s.modelId === m.id && !s.endpoint
               return (
@@ -52,13 +55,15 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
                       {selected && <span className="tag">In use</span>}
                     </div>
                     <p>{m.blurb}</p>
-                    <p className="muted small">{(m.sizeMB / 1000).toFixed(1)} GB download · {m.license} · <a href={`https://huggingface.co/${m.repo}`} onClick={(e) => { e.preventDefault(); fa.invoke('open-url', `https://huggingface.co/${m.repo}`) }}>{m.repo}</a></p>
+                    {m.id === app.recommended && <p className="small">{app.recommendedReason}</p>}
+                    <p className="muted small">{(m.sizeMB / 1000).toFixed(1)} GB download{m.speed && ` · ${seconds(m.speed.secondsPerPhoto)}`} · {m.license} · <a href={`https://huggingface.co/${m.repo}`} onClick={(e) => { e.preventDefault(); fa.invoke('open-url', `https://huggingface.co/${m.repo}`) }}>{m.repo}</a></p>
                     {active && <div className="meter wide"><div style={{ width: `${d.total ? ((d.received ?? 0) / d.total) * 100 : 0}%` }} /></div>}
                     {active && <p className="muted small">{((d.received ?? 0) / 1e9).toFixed(2)} of {((d.total || m.sizeMB * 1e6) / 1e9).toFixed(2)} GB</p>}
+                    {checking && <p className="muted small">Timing one photo to see how fast it is on this computer…</p>}
                     {d?.error && <p className="small err">{d.error === 'Paused' ? 'Paused. Download again to continue where it stopped.' : d.error}</p>}
                   </div>
                   <div className="model-actions">
-                    {active ? <button className="btn" onClick={() => fa.invoke('model-cancel', m.id)}>Pause</button>
+                    {checking ? null : active ? <button className="btn" onClick={() => fa.invoke('model-cancel', m.id)}>Pause</button>
                       : m.installed ? (<>
                         {!selected && <button className="btn primary" onClick={() => patch({ modelId: m.id, endpoint: '' })}>Use</button>}
                         <button className="btn" onClick={() => fa.invoke<AppState>('model-remove', m.id).then(setApp)}>Remove</button>

@@ -19,7 +19,7 @@ After each stage, and every 20 descriptions, `export.rs` rewrites `INDEX.md` and
 | `<folder>/index.jsonl` | One JSON record per file with all fields |
 | `<folder>/.filterassist/index.db` | SQLite database, the source of truth |
 | `<folder>/.filterassist/thumbs/` | Thumbnails, previews, video frames |
-| Per-user data folder | Models, helper programs, `settings.json` |
+| Per-user data folder | Models, helper programs, `settings.json`, `speeds.json` (measured model speed on this machine) |
 
 The per-user data folder is `~/Library/Application Support/filterAssist` on macOS, `%LOCALAPPDATA%\filterAssist` on Windows and `~/.local/share/filterAssist` on Linux. `FILTERASSIST_HOME` overrides it.
 
@@ -31,7 +31,7 @@ The per-user data folder is `~/Library/Application Support/filterAssist` on macO
 
 **Helper programs are downloaded, not bundled.** `llama-server`, `ffmpeg` and `exiftool` are fetched on first use from their publishers, at versions pinned in `tools.rs`. That keeps the installer small and keeps their licences separate from ours. If the GPU build of the runtime fails to start (old drivers, memory caps on integrated graphics), the app retries with the CPU build.
 
-**Models are GGUF files from Hugging Face.** The curated list in `models.rs` is all Apache-2.0: SmolVLM2 500M, Qwen3.5 0.8B / 2B / 4B, Gemma 4 E2B / E4B. The recommendation is by memory: 4B at 12 GB and up, 2B at 8 GB, 0.8B below. Any repository with a vision projector file can be added by name.
+**Models are GGUF files from Hugging Face.** The curated list in `models.rs` is all Apache-2.0: SmolVLM2 500M, Qwen3.5 0.8B / 2B / 4B, Gemma 4 E2B / E4B. The recommendation adapts to the machine (see "Model recommendation"). Any repository with a vision projector file can be added by name.
 
 **The index lives inside the folder.** It travels with the drive and needs no app to read. `INDEX.md` is the entry point for an agent; `index.jsonl` is for searching.
 
@@ -75,6 +75,27 @@ Thread count is set once when the model loads. It matters only for the CPU build
 **Not tuned yet.** The thresholds above are first guesses. They have only been exercised on one Apple Silicon laptop on a short run. See `TESTING.md` for what to watch.
 
 **No admin rights are requested.** Raw temperatures and power draw in watts would need them on macOS and Windows. The owner is open to an optional permission prompt; it was left out until testing shows the current signals are not enough.
+
+## Model recommendation
+
+The Models panel marks one model "Recommended for this computer" and gives the reason. Both come from `recommend` in `models.rs`, so the label is never fixed text.
+
+**The ladder.** Only the three quick Qwen models are ever recommended: 4B, 2B, 0.8B. Larger models can be listed or added, but the recommendation stops at 4B on any machine, because describing a folder needs pace more than polish.
+
+**Step 1, memory.** The largest ladder model whose memory requirement the machine meets (4B from 12 GB, 2B from 8 GB, 0.8B below).
+
+**Step 2, measured speed.** `speed.rs` keeps seconds per photo for each model in `speeds.json`. Two sources write it:
+
+| Source | When | What it measures |
+|---|---|---|
+| Speed check | Right after a download in the app, or `filterassist-cli speed` | One generated test card the size of a real preview |
+| Describe run | The end of any run that described three or more photos | The median time per photo, which one slow first photo cannot distort |
+
+A model that takes more than 8 seconds per photo (`QUICK_SECONDS`) counts as slow on that machine, and the recommendation steps down to the next lighter model. If every model is slow, the quickest measured one is recommended.
+
+**The figures belong to one machine.** The file records the processor, memory and runtime build it was measured with. On a different machine, or after switching between graphics and CPU builds, the figures are ignored and measured again.
+
+**Not tuned yet.** The 8 second threshold is a first guess, set before any measurement on a slow machine. A custom endpoint (Ollama, LM Studio) is not measured.
 
 ## Status
 

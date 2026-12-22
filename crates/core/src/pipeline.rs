@@ -4,6 +4,7 @@ use crate::llm::{kill, ChildSlot, Describer};
 use crate::media::{exif_date, frame_name, hamming, kind_of, make_image_previews, make_video_previews, preview_name, quick_hash, read_metadata};
 use crate::models::find_model;
 use crate::pace::{Mode, Pacer};
+use crate::speed;
 use crate::thermal;
 use crate::paths::{abs, thumbs_dir, INDEX_DIR};
 use crate::tools::{ensure_exiftool, ensure_ffmpeg, ExifTool};
@@ -264,6 +265,7 @@ impl Indexer {
         let dir = thumbs_dir(&self.root);
         let mut done = 0u64;
         let mut pacer = Pacer::new(Mode::parse(&self.settings.pace));
+        let mut photo_seconds: Vec<f64> = vec![];
         for r in &leaders {
             if self.stopped() { break; }
             let started = Instant::now();
@@ -274,6 +276,7 @@ impl Indexer {
             match describer.describe(&images, r.kind == "video") {
                 Ok((analysis, tokens_per_second)) => {
                     speed = tokens_per_second;
+                    if r.kind != "video" { photo_seconds.push(started.elapsed().as_secs_f64()); }
                     let stamp = now_iso();
                     self.db.set_analysis(&r.path, &analysis, Some(&describer.label), Some(&stamp), None, false)?;
                     for f in followers.get(&r.id).map(|v| v.as_slice()).unwrap_or(&[]) {
@@ -290,6 +293,12 @@ impl Indexer {
             (self.emit)(Progress::new("describe", done, total).changed(changed));
             if done % 20 == 0 { self.export(); }
             if done < total && !self.stopped() { self.pace(&mut pacer, started.elapsed(), speed, done, total); }
+        }
+        // What this run really cost per photo feeds the model recommendation for this machine.
+        if self.settings.endpoint.trim().is_empty() && photo_seconds.len() >= speed::MIN_RUN_PHOTOS {
+            if let (Some(id), Some(seconds)) = (self.settings.model_id.as_deref(), speed::median(&photo_seconds)) {
+                speed::record(&self.settings, id, seconds, photo_seconds.len() as u32, "run");
+            }
         }
         Ok(())
     }

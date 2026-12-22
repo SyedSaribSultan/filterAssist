@@ -9,6 +9,7 @@ pub mod pace;
 pub mod paths;
 pub mod pipeline;
 pub mod settings;
+pub mod speed;
 pub mod thermal;
 pub mod tools;
 pub mod types;

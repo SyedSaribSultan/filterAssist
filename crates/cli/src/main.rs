@@ -1,8 +1,9 @@
 use anyhow::{anyhow, bail, Result};
-use filterassist_core::models::{catalog, download_model, find_model, hardware, is_installed, recommended_model_id};
+use filterassist_core::models::{advice, catalog, download_model, find_model, hardware, is_installed, seconds_text};
 use filterassist_core::pipeline::{Indexer, RunOptions};
 use filterassist_core::paths::{app_home, tools_dir};
 use filterassist_core::settings;
+use filterassist_core::speed;
 use filterassist_core::thermal;
 use filterassist_core::tools::{resolve_variant, EXIFTOOL_VERSION, LLAMA_TAG};
 use filterassist_core::types::Progress;
@@ -30,9 +31,12 @@ fn real_main() -> Result<()> {
         "models" => {
             let s = settings::load();
             let hw = hardware();
-            println!("Machine: {}, {} GB RAM. Recommended: {}\n", hw.cpu, hw.ram_gb, recommended_model_id());
+            let pick = advice(&s);
+            let speeds = speed::load(&s);
+            println!("Machine: {}, {} GB RAM.\nRecommended: {}. {}\n", hw.cpu, hw.ram_gb, pick.id, pick.reason);
             for m in catalog() {
-                println!("{} {:<15} {:>4.1} GB  {}{}", if is_installed(&m) { "[installed]" } else { "[         ]" }, m.id, m.size_mb as f64 / 1000.0, m.blurb, if s.model_id.as_deref() == Some(&m.id) { "  (selected)" } else { "" });
+                let measured = speeds.get(&m.id).map(|v| format!("  [{} per photo here]", seconds_text(v.seconds_per_photo))).unwrap_or_default();
+                println!("{} {:<15} {:>4.1} GB  {}{}{}", if is_installed(&m) { "[installed]" } else { "[         ]" }, m.id, m.size_mb as f64 / 1000.0, m.blurb, measured, if s.model_id.as_deref() == Some(&m.id) { "  (selected)" } else { "" });
             }
         }
         "doctor" => {
@@ -48,19 +52,32 @@ fn real_main() -> Result<()> {
             println!("AI runtime:     {} build, {}", resolve_variant(&s.backend), if tools_dir().join(format!("llama-{LLAMA_TAG}-{}", resolve_variant(&s.backend))).exists() { "downloaded" } else { "not downloaded yet" });
             println!("Media decoder:  {}", if tools_dir().join("ffmpeg").exists() { "downloaded" } else { "not downloaded yet" });
             println!("Metadata tool:  {}", if tools_dir().join(format!("exiftool-{EXIFTOOL_VERSION}")).exists() { "downloaded" } else { "not downloaded yet" });
-            println!("Recommended:    {}", recommended_model_id());
+            let pick = advice(&s);
+            println!("Recommended:    {} ({})", pick.id, pick.reason);
+            let speeds = speed::load(&s);
+            println!("Measured speed: {}", if speeds.is_empty() { "nothing measured yet".to_string() } else { speeds.iter().map(|(id, v)| format!("{id} {} per photo ({}, {} photo{})", seconds_text(v.seconds_per_photo), if v.source == "run" { "last run" } else { "speed check" }, v.photos, if v.photos == 1 { "" } else { "s" })).collect::<Vec<_>>().join("; ") });
             println!("Selected model: {}", s.model_id.as_deref().unwrap_or("none"));
             println!("Installed:      {}", { let v: Vec<String> = catalog().into_iter().filter(is_installed).map(|m| m.id).collect(); if v.is_empty() { "none".to_string() } else { v.join(", ") } });
             println!("Data folder:    {}", app_home().display());
         }
         "pull" => {
             let mut s = settings::load();
-            let id = rest.first().cloned().unwrap_or_else(|| recommended_model_id().to_string());
+            let id = rest.first().cloned().unwrap_or_else(|| advice(&s).id);
             let m = find_model(&s, Some(&id)).ok_or_else(|| anyhow!("Unknown model. Run: filterassist-cli models"))?;
             download_model(&m, &|r, t| { print!("\rDownloading {}: {}   ", m.name, pct(r, t)); let _ = std::io::stdout().flush(); }, &never)?;
             s.model_id = Some(m.id.clone());
             settings::save(&s);
-            println!("\n{} is ready and selected.", m.name);
+            println!("\n{} is ready and selected. To time it on this machine: filterassist-cli speed {}", m.name, m.id);
+        }
+        "speed" => {
+            let s = settings::load();
+            let id = rest.first().cloned().or_else(|| s.model_id.clone()).unwrap_or_else(|| advice(&s).id);
+            let m = find_model(&s, Some(&id)).ok_or_else(|| anyhow!("Unknown model. Run: filterassist-cli models"))?;
+            if !is_installed(&m) { bail!("{} is not downloaded yet. Run: filterassist-cli pull {}", m.name, m.id); }
+            println!("Timing {} on one test picture...", m.name);
+            let measured = speed::measure(&s, &m, Default::default(), &|name, r, t| { print!("\rDownloading {name}: {}   ", pct(r, t)); let _ = std::io::stdout().flush(); })?;
+            let pick = advice(&s);
+            println!("{}: {} per photo on this machine.\nRecommended: {}. {}", m.name, seconds_text(measured.seconds_per_photo), pick.id, pick.reason);
         }
         "index" => {
             let model_flag = flag("model");
@@ -70,7 +87,7 @@ fn real_main() -> Result<()> {
             if !root.is_dir() { bail!("Not a folder: {folder}"); }
             let mut s = settings::load();
             if model_flag.is_some() { s.model_id = model_flag; }
-            if s.model_id.is_none() { s.model_id = Some(recommended_model_id().to_string()); }
+            if s.model_id.is_none() { s.model_id = Some(advice(&s).id); }
             if let Some(p) = flag("pace") { s.pace = p; }
             if has("fast") { s.pace = "fast".into(); }
             let describe = !has("no-describe");
@@ -95,7 +112,7 @@ fn real_main() -> Result<()> {
             let recs = ix.records();
             println!("\nDone in {}s. {}/{} described. Wrote INDEX.md and index.jsonl in {}", started.elapsed().as_secs(), recs.iter().filter(|r| r.analysis.is_some()).count(), recs.len(), root.display());
         }
-        _ => println!("filterAssist command line\n  filterassist-cli models                 list models\n  filterassist-cli pull [model]           download a model\n  filterassist-cli index <folder>         index a folder (--no-describe, --model <id>, --pace auto|cool|fast, --redo)\n  filterassist-cli doctor                 show what this machine reports (for bug reports)"),
+        _ => println!("filterAssist command line\n  filterassist-cli models                 list models\n  filterassist-cli pull [model]           download a model\n  filterassist-cli speed [model]          time a downloaded model on this machine\n  filterassist-cli index <folder>         index a folder (--no-describe, --model <id>, --pace auto|cool|fast, --redo)\n  filterassist-cli doctor                 show what this machine reports (for bug reports)"),
     }
     Ok(())
 }

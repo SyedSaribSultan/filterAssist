@@ -2,10 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use filterassist_core::db::IndexDb;
-use filterassist_core::models::{all_models, download_model, find_model, hardware, inspect_repo, is_installed, recommended_model_id, remove_model};
+use filterassist_core::llm::{kill, ChildSlot};
+use filterassist_core::models::{advice, all_models, download_model, find_model, hardware, inspect_repo, is_installed, remove_model};
 use filterassist_core::paths::{abs, thumbs_dir};
 use filterassist_core::pipeline::{self, Indexer, RunOptions, StopHandle};
 use filterassist_core::settings;
+use filterassist_core::speed;
 use filterassist_core::types::{Analysis, FileRecord, Progress};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -22,6 +24,8 @@ struct Shared {
     running: AtomicBool,
     handle: Mutex<Option<StopHandle>>,
     downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The model process of a speed check in progress, so a describe run or closing the window can end it.
+    checking: ChildSlot,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -36,15 +40,19 @@ fn current_root(app: &AppHandle) -> Option<PathBuf> { app.state::<Shared>().root
 fn build_state(app: &AppHandle) -> Value {
     let shared = app.state::<Shared>();
     let s = settings::load();
+    let speeds = speed::load(&s);
     let models: Vec<Value> = all_models(&s).into_iter().map(|m| {
         let mut v = serde_json::to_value(&m).unwrap_or(Value::Null);
         v["installed"] = json!(is_installed(&m));
+        v["speed"] = json!(speeds.get(&m.id));
         v
     }).collect();
+    let advice = advice(&s);
     json!({
         "settings": s,
         "hardware": hardware(),
-        "recommended": recommended_model_id(),
+        "recommended": advice.id,
+        "recommendedReason": advice.reason,
         "root": current_root(app).map(|p| p.to_string_lossy().into_owned()),
         "running": shared.running.load(Ordering::Relaxed),
         "debug": std::env::var("FILTERASSIST_DEBUG").is_ok(),
@@ -110,6 +118,8 @@ fn run(app: AppHandle, opts: RunOptions) {
     let shared = app.state::<Shared>();
     let Some(root) = current_root(&app) else { return };
     if shared.running.swap(true, Ordering::SeqCst) { return; }
+    // A describe run takes priority over a speed check; two models at once would skew both.
+    kill(&shared.checking);
     let handle = StopHandle::default();
     *shared.handle.lock().unwrap() = Some(handle.clone());
     let _ = app.emit("running", true);
@@ -162,6 +172,12 @@ fn model_download(app: AppHandle, id: String) {
             Ok(()) => {
                 let mut s = settings::load();
                 if s.model_id.is_none() { s.model_id = Some(id.clone()); settings::save(&s); }
+                // Time one photo with the new model so the recommendation rests on this machine's real speed.
+                let shared = app.state::<Shared>();
+                if !shared.running.load(Ordering::Relaxed) {
+                    let _ = app.emit("model-progress", json!({ "id": id, "checking": true }));
+                    let _ = speed::measure(&s, &model, shared.checking.clone(), &|_, _, _| {});
+                }
                 let _ = app.emit("model-progress", json!({ "id": id, "done": true }));
             }
             Err(e) => { let _ = app.emit("model-progress", json!({ "id": id, "error": if cancel.load(Ordering::Relaxed) { "Paused".to_string() } else { e.to_string() } })); }
@@ -229,7 +245,10 @@ fn main() {
             model_download, model_cancel, model_remove, model_add, reveal, open_file, open_url, debug
         ])
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event { stop_current(window.app_handle()); }
+            if let tauri::WindowEvent::Destroyed = event {
+                stop_current(window.app_handle());
+                kill(&window.app_handle().state::<Shared>().checking);
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running filterAssist");

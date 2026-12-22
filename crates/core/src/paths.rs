@@ -14,6 +14,7 @@ pub fn ensure(dir: PathBuf) -> PathBuf { let _ = fs::create_dir_all(&dir); dir }
 pub fn tools_dir() -> PathBuf { ensure(app_home().join("tools")) }
 pub fn models_dir() -> PathBuf { ensure(app_home().join("models")) }
 pub fn settings_file() -> PathBuf { ensure(app_home()).join("settings.json") }
+pub fn speeds_file() -> PathBuf { ensure(app_home()).join("speeds.json") }
 
 /// Per-folder index location. Travels with the folder.
 pub const INDEX_DIR: &str = ".filterassist";

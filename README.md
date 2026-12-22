@@ -28,7 +28,7 @@ Windows 10 machines that have never installed Microsoft's WebView2 runtime get i
 ## How it works
 
 1. **Choose a folder.** Thumbnails and file details appear within seconds.
-2. **Download a model** from the Models panel. The app suggests one that suits your computer's memory.
+2. **Download a model** from the Models panel. The app recommends one for your computer and says why.
 3. **Describe all.** The model works through the folder in the background. You can stop and continue at any time; finished work is kept.
 
 On first use the app downloads three helper programs (about 60–120 MB in total): the llama.cpp runtime, ffmpeg and exiftool.
@@ -61,9 +61,11 @@ All curated models are Apache-2.0 licensed and run through llama.cpp.
 | SmolVLM2 500M | 0.5 GB | Very old or low-memory machines; short captions |
 | Qwen3.5 0.8B | 1.0 GB | 4–8 GB memory |
 | Qwen3.5 2B | 2.0 GB | 8 GB memory; lightest model with properly detailed descriptions |
-| Qwen3.5 4B | 3.4 GB | 12–16 GB memory; the default recommendation |
+| Qwen3.5 4B | 3.4 GB | 12 GB memory and up; the largest model the app recommends |
 | Gemma 4 E2B | 3.4 GB | 8 GB memory; an alternative to Qwen |
 | Gemma 4 E4B | 5.2 GB | 16 GB memory and up |
+
+**The recommendation adapts to your computer.** It starts as the largest of the three quick Qwen models that fits the computer's memory, and never goes above Qwen3.5 4B: describing a folder needs pace more than polish. After a download the app times the model on one test picture, and every describe run updates that figure with its real pace. If a model turns out slow on your computer (more than 8 seconds per photo), the recommendation moves to a lighter one and says so. The measured time is shown next to each model.
 
 You can also paste any Hugging Face repository that holds GGUF files with a vision projector, or point the app at a server you already run (Ollama, LM Studio, or anything that speaks the OpenAI chat API).
 
@@ -78,6 +80,7 @@ The same engine ships as a single small program, `filterassist-cli`, for scripts
 ```
 filterassist-cli models                  # list models
 filterassist-cli pull qwen3.5-4b         # download one
+filterassist-cli speed qwen3.5-4b        # time a downloaded model on this machine
 filterassist-cli index /path/to/folder   # index a folder
 ```
 
