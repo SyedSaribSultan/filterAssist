@@ -46,6 +46,36 @@ pub struct FileRecord {
     pub model: Option<String>,
     pub described_at: Option<String>,
     pub error: Option<String>,
+    /// The faces found in it, largest first.
+    pub faces: Vec<FaceTag>,
+}
+
+/// One face in a picture or a video frame, and the person it belongs to.
+#[derive(Clone, Debug, Serialize)]
+pub struct FaceTag {
+    pub id: i64,
+    pub person_id: i64,
+    /// The name the owner gave, or "Person 7".
+    pub person: String,
+    /// The picture in the thumbs folder the box is measured on.
+    pub image: String,
+    /// The box as fractions of that picture: left, top, width, height.
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Everybody found in a folder. A person without a name is still a person.
+#[derive(Clone, Debug, Serialize)]
+pub struct Person {
+    pub id: i64,
+    pub name: Option<String>,
+    pub label: String,
+    /// How many files show this person.
+    pub files: i64,
+    /// Their clearest face, to show as a small round picture.
+    pub cover: FaceTag,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -100,6 +130,8 @@ pub struct Settings {
     pub detail: String,
     pub language: String,
     pub group_bursts: bool,
+    /// Find faces and group them into people.
+    pub faces: bool,
     /// How hard to work the machine: "auto" (adapts to heat and power) | "cool" | "fast".
     pub pace: String,
     pub custom_models: Vec<ModelEntry>,
@@ -116,6 +148,7 @@ impl Default for Settings {
             detail: "standard".into(),
             language: "English".into(),
             group_bursts: true,
+            faces: true,
             pace: "auto".into(),
             custom_models: vec![],
             recent_folders: vec![],

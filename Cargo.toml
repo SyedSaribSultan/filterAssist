@@ -8,3 +8,15 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The face models are arithmetic in tight loops; built for size they run several times slower.
+[profile.release.package.rten]
+opt-level = 3
+[profile.release.package.rten-tensor]
+opt-level = 3
+[profile.release.package.rten-simd]
+opt-level = 3
+[profile.release.package.rten-vecmath]
+opt-level = 3
+[profile.release.package.rten-gemm]
+opt-level = 3

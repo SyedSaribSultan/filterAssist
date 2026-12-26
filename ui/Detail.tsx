@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { fa, factList, fileUrl, previewUrl, type Analysis, type FileRecord } from './api'
+import { Face } from './People'
 
 interface Props {
   record: FileRecord
   running: boolean
   onClose: () => void
   onTag: (tag: string) => void
+  /** Show only the files of this person. */
+  onPerson: (id: number) => void
   onSaved: (r: FileRecord) => void
   onRedo: () => void
   onZoom: () => void
@@ -15,7 +18,7 @@ interface Props {
 const PLAYABLE = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv'])
 const EMPTY: Analysis = { caption: '', description: '', tags: [], visible_text: '', shot_type: '', setting: '', lighting: '', colors: [], people: 0 }
 
-export function Detail({ record: r, running, onClose, onTag, onSaved, onRedo, onZoom, flash }: Props) {
+export function Detail({ record: r, running, onClose, onTag, onPerson, onSaved, onRedo, onZoom, flash }: Props) {
   const a = r.analysis
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -29,6 +32,8 @@ export function Detail({ record: r, running, onClose, onTag, onSaved, onRedo, on
     if (next) onSaved(next)
     setEditing(false)
   }
+  // A video can show one person in several frames; each person is listed once.
+  const faces = r.faces.filter((f, i) => r.faces.findIndex((o) => o.person_id === f.person_id) === i)
   const meta = Object.entries(r.meta).filter(([, v]) => v !== '' && v != null)
 
   return (
@@ -46,6 +51,13 @@ export function Detail({ record: r, running, onClose, onTag, onSaved, onRedo, on
         <div className="path">{r.path}</div>
         <div className="chips">{factList(r).map((f) => <span key={f}>{f}</span>)}</div>
         {r.taken_at && <div className="muted small">Captured {r.taken_at.replace('T', ' at ')}</div>}
+
+        {faces.length > 0 && (
+          <section>
+            <h3>People</h3>
+            <div className="tags">{faces.map((f) => <button key={f.id} className="person" onClick={() => onPerson(f.person_id)} title="Show only files with this person"><Face face={f} size={22} /><span className="person-name">{f.person}</span></button>)}</div>
+          </section>
+        )}
 
         <section>
           <h3>Description {r.edited && <em>edited by you</em>}{r.inherited_from && <em title={r.inherited_from}>shared with a near-identical frame</em>}</h3>

@@ -1,6 +1,7 @@
 use anyhow::{anyhow, bail, Result};
 use filterassist_core::models::{advice, catalog, download_model, find_model, hardware, is_installed, seconds_text};
-use filterassist_core::pipeline::{Indexer, RunOptions};
+use filterassist_core::db::IndexDb;
+use filterassist_core::pipeline::{self, Indexer, RunOptions};
 use filterassist_core::paths::{app_home, tools_dir};
 use filterassist_core::settings;
 use filterassist_core::speed;
@@ -82,7 +83,7 @@ fn real_main() -> Result<()> {
         "index" => {
             let model_flag = flag("model");
             let pace_flag = flag("pace");
-            let folder = rest.iter().find(|a| !a.starts_with("--") && Some(*a) != model_flag.as_ref() && Some(*a) != pace_flag.as_ref()).ok_or_else(|| anyhow!("Usage: filterassist-cli index <folder> [--no-describe] [--model id] [--pace auto|cool|fast] [--redo]"))?;
+            let folder = rest.iter().find(|a| !a.starts_with("--") && Some(*a) != model_flag.as_ref() && Some(*a) != pace_flag.as_ref()).ok_or_else(|| anyhow!("Usage: filterassist-cli index <folder> [--no-describe] [--no-faces] [--model id] [--pace auto|cool|fast] [--redo]"))?;
             let root = PathBuf::from(folder).canonicalize().map_err(|_| anyhow!("Folder not found: {folder}"))?;
             if !root.is_dir() { bail!("Not a folder: {folder}"); }
             let mut s = settings::load();
@@ -90,6 +91,7 @@ fn real_main() -> Result<()> {
             if s.model_id.is_none() { s.model_id = Some(advice(&s).id); }
             if let Some(p) = flag("pace") { s.pace = p; }
             if has("fast") { s.pace = "fast".into(); }
+            if has("no-faces") { s.faces = false; }
             let describe = !has("no-describe");
             if describe && s.endpoint.is_empty() {
                 let m = find_model(&s, s.model_id.as_deref()).ok_or_else(|| anyhow!("Unknown model. Run: filterassist-cli models"))?;
@@ -110,9 +112,25 @@ fn real_main() -> Result<()> {
             let ix = Indexer::new(&root, s, emit)?;
             ix.run(&RunOptions { describe, redescribe: has("redo"), only: None })?;
             let recs = ix.records();
+            let seen = IndexDb::open(&root)?.people();
+            if !seen.is_empty() { println!("\n{} people found, {} of them in more than one file. List them: filterassist-cli people {}", seen.len(), seen.iter().filter(|p| p.files > 1).count(), root.display()); }
             println!("\nDone in {}s. {}/{} described. Wrote INDEX.md and index.jsonl in {}", started.elapsed().as_secs(), recs.iter().filter(|r| r.analysis.is_some()).count(), recs.len(), root.display());
         }
-        _ => println!("filterAssist command line\n  filterassist-cli models                 list models\n  filterassist-cli pull [model]           download a model\n  filterassist-cli speed [model]          time a downloaded model on this machine\n  filterassist-cli index <folder>         index a folder (--no-describe, --model <id>, --pace auto|cool|fast, --redo)\n  filterassist-cli doctor                 show what this machine reports (for bug reports)"),
+        "people" | "name" | "same" => {
+            let usage = "Usage:\n  filterassist-cli people <folder>\n  filterassist-cli name <folder> <person number> <name>\n  filterassist-cli same <folder> <person number> <person number>";
+            let root = PathBuf::from(rest.first().ok_or_else(|| anyhow!(usage))?).canonicalize().map_err(|_| anyhow!("Folder not found"))?;
+            let number = |at: usize| rest.get(at).and_then(|n| n.parse::<i64>().ok()).ok_or_else(|| anyhow!(usage));
+            match cmd {
+                "name" => pipeline::name_person(&root, number(1)?, &rest.get(2..).unwrap_or_default().join(" "))?,
+                // The second one stays, and takes the first one's files.
+                "same" => pipeline::join_people(&root, number(1)?, number(2)?)?,
+                _ => {}
+            }
+            let seen = IndexDb::open(&root)?.people();
+            if seen.is_empty() { println!("No people found yet. Index the folder first: filterassist-cli index <folder>"); }
+            for p in seen { println!("{:>5}  {:<28} {} file{}", p.id, p.label, p.files, if p.files == 1 { "" } else { "s" }); }
+        }
+        _ => println!("filterAssist command line\n  filterassist-cli models                 list models\n  filterassist-cli pull [model]           download a model\n  filterassist-cli speed [model]          time a downloaded model on this machine\n  filterassist-cli index <folder>         index a folder (--no-describe, --no-faces, --model <id>, --pace auto|cool|fast, --redo)\n  filterassist-cli people <folder>        list the people found by face, with their numbers\n  filterassist-cli name <folder> <number> <name>   give a person a name (no name takes it away)\n  filterassist-cli same <folder> <a> <b>  say that two people are one\n  filterassist-cli doctor                 show what this machine reports (for bug reports)"),
     }
     Ok(())
 }

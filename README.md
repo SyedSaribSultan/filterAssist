@@ -31,14 +31,16 @@ Windows 10 machines that have never installed Microsoft's WebView2 runtime get i
 2. **Download a model** from the Models panel. The app recommends one for your computer and says why.
 3. **Describe all.** The model works through the folder in the background. You can stop and continue at any time; finished work is kept.
 
-On first use the app downloads three helper programs (about 60–120 MB in total): the llama.cpp runtime, ffmpeg and exiftool.
+**People are grouped by face, without names.** Every face in the folder is compared with every other, and the same face in two files becomes one person: "Person 1", "Person 2". A row of faces sits above the pictures. Press one to see only that person's files. You can give a person a name, or leave them as a number. If one person was split into two, "Same person as…" joins them. This needs no model from the Models panel and starts by itself when a folder opens. It can be switched off under Models.
+
+On first use the app downloads three helper programs (about 60–120 MB in total): the llama.cpp runtime, ffmpeg and exiftool. The two face models are another 39 MB.
 
 ## What it writes into your folder
 
 | File | What it is |
 |---|---|
-| `INDEX.md` | An overview of the shoot and one entry per file: facts plus description. Give this to an agent first. |
-| `index.jsonl` | The same records as one JSON object per line, with tags, visible text, shot type, setting, lighting, colours, people count and full metadata. Easy to grep. |
+| `INDEX.md` | An overview of the shoot and one entry per file: facts, who is in it, and a description. Give this to an agent first. |
+| `index.jsonl` | The same records as one JSON object per line, with tags, visible text, shot type, setting, lighting, colours, people count, who is in it (`who`) and full metadata. Easy to grep. |
 | `.filterassist/` | The app's database and thumbnails. Safe to delete; it will be rebuilt. |
 
 The index lives inside the folder, so it travels with the drive. Renamed and moved files keep their descriptions; changed files are redone; unchanged files are never processed twice.
@@ -82,9 +84,12 @@ filterassist-cli models                  # list models
 filterassist-cli pull qwen3.5-4b         # download one
 filterassist-cli speed qwen3.5-4b        # time a downloaded model on this machine
 filterassist-cli index /path/to/folder   # index a folder
+filterassist-cli people /path/to/folder  # list the people found by face, with their numbers
+filterassist-cli name /path/to/folder 7 Sara    # give person 7 a name
+filterassist-cli same /path/to/folder 9 7       # person 9 and person 7 are one
 ```
 
-Options for `index`: `--no-describe` (facts and thumbnails only), `--model <id>`, `--pace auto|cool|fast`, `--redo`.
+Options for `index`: `--no-describe` (facts, thumbnails and people only), `--no-faces`, `--model <id>`, `--pace auto|cool|fast`, `--redo`.
 
 `filterassist-cli doctor` prints what the machine reports (processor, memory, heat reading, power, installed models), which is the first thing to include in a bug report.
 
@@ -115,4 +120,4 @@ Set `FILTERASSIST_HOME` to keep models and helper programs somewhere other than 
 
 ## Licence
 
-MIT. The helper programs and models are downloaded from their own publishers under their own licences (llama.cpp MIT, ffmpeg LGPL/GPL, exiftool Artistic/GPL, models Apache-2.0).
+MIT. The helper programs and models are downloaded from their own publishers under their own licences (llama.cpp MIT, ffmpeg LGPL/GPL, exiftool Artistic/GPL, vision models Apache-2.0, the face models from OpenCV Zoo: YuNet MIT and SFace Apache-2.0).

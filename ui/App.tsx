@@ -1,25 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { agentBrief, fa, setBase, type AppState, type FileRecord, type Opened, type Progress } from './api'
+import { agentBrief, fa, setBase, type AppState, type FileRecord, type Opened, type Person, type Progress } from './api'
 import { Grid } from './Grid'
 import { Detail } from './Detail'
 import { Lightbox } from './Lightbox'
 import { Models } from './Models'
+import { People } from './People'
 
 type KindFilter = 'all' | 'photo' | 'video'
 type StateFilter = 'all' | 'described' | 'pending' | 'problem'
 type Sort = 'name' | 'date' | 'size'
 
-const STAGE_LABEL: Record<string, string> = { tools: 'Setting up', scan: 'Scanning', metadata: 'Reading file details', previews: 'Making previews', describe: 'Describing', export: 'Saving index' }
+const STAGE_LABEL: Record<string, string> = { tools: 'Setting up', scan: 'Scanning', metadata: 'Reading file details', previews: 'Making previews', faces: 'Finding faces', people: 'Grouping people', describe: 'Describing', export: 'Saving index' }
 
 function haystack(r: FileRecord) {
   const a = r.analysis
-  return [r.path, r.camera, r.lens, r.taken_at, a?.caption, a?.description, a?.tags.join(' '), a?.visible_text, a?.setting, a?.shot_type, a?.lighting, a?.colors.join(' ')].filter(Boolean).join(' ').toLowerCase()
+  return [r.path, r.camera, r.lens, r.taken_at, a?.caption, a?.description, a?.tags.join(' '), a?.visible_text, a?.setting, a?.shot_type, a?.lighting, a?.colors.join(' '), r.faces.map((f) => f.person).join(' ')].filter(Boolean).join(' ').toLowerCase()
 }
 
 export function App() {
   const [app, setApp] = useState<AppState | null>(null)
   const [root, setRoot] = useState<string | null>(null)
   const [records, setRecords] = useState<Map<string, FileRecord>>(new Map())
+  const [people, setPeople] = useState<Person[]>([])
+  const [person, setPerson] = useState<number | null>(null)
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -36,12 +39,18 @@ export function App() {
   const searchRef = useRef<HTMLInputElement>(null)
 
   const refreshApp = useCallback(() => fa.invoke<AppState>('state').then(setApp), [])
+  const readAll = useCallback(() => {
+    fa.invoke<FileRecord[]>('records').then((list) => setRecords(new Map(list.map((r) => [r.path, r]))))
+    fa.invoke<Person[]>('people').then(setPeople)
+  }, [])
   const loadFolder = useCallback((res: Opened | null) => {
     if (!res) return
     setBase(res.root)
     setRoot(res.root)
     setRecords(new Map(res.records.map((r) => [r.path, r])))
-    setSelected(null); setProgress(null); setError(null)
+    setSelected(null); setProgress(null); setError(null); setPerson(null)
+    // People found on an earlier visit show at once; the scan that starts below adds the new ones.
+    fa.invoke<Person[]>('people').then(setPeople)
     refreshApp()
     fa.invoke('run', { describe: false })
   }, [refreshApp])
@@ -51,17 +60,17 @@ export function App() {
   useEffect(() => {
     refreshApp()
     const offs = [
-      fa.on('running', (v: boolean) => { setRunning(v); if (!v) { setProgress(null); fa.invoke<FileRecord[]>('records').then((list) => setRecords(new Map(list.map((r) => [r.path, r])))) } }),
+      fa.on('running', (v: boolean) => { setRunning(v); if (!v) { setProgress(null); readAll() } }),
       fa.on('error', (m: string) => setError(m)),
       fa.on('progress', (p: Progress) => {
         if (p.stage !== 'export') setProgress(p)
         if (!p.changed?.length) return
-        if (p.changed.includes('*')) fa.invoke<FileRecord[]>('records').then((list) => setRecords(new Map(list.map((r) => [r.path, r]))))
+        if (p.changed.includes('*')) readAll()
         else fa.invoke<FileRecord[]>('records', p.changed).then((list) => setRecords((prev) => { const next = new Map(prev); for (const r of list) next.set(r.path, r); return next }))
       }),
     ]
     return () => offs.forEach((off) => off())
-  }, [refreshApp])
+  }, [refreshApp, readAll])
 
   const visible = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -71,6 +80,7 @@ export function App() {
       if (stateFilter === 'described' && !r.analysis) return false
       if (stateFilter === 'pending' && (r.analysis || r.status === 'error')) return false
       if (stateFilter === 'problem' && !r.error) return false
+      if (person !== null && !r.faces.some((f) => f.person_id === person)) return false
       if (!words.length) return true
       const h = haystack(r)
       return words.every((w) => h.includes(w))
@@ -81,7 +91,7 @@ export function App() {
       size: (a, b) => b.size - a.size,
     }
     return list.sort(cmp[sort])
-  }, [records, query, kind, stateFilter, sort])
+  }, [records, query, kind, stateFilter, sort, person])
 
   const index = selected ? visible.findIndex((r) => r.path === selected) : -1
   const current = index >= 0 ? visible[index] : selected ? records.get(selected) ?? null : null
@@ -171,10 +181,13 @@ export function App() {
       {!root ? (
         <Welcome app={app} onPick={() => fa.invoke('pick-folder').then(loadFolder)} onRecent={(dir) => fa.invoke('open-folder', dir).then((res) => (res ? loadFolder(res) : flash('That folder is no longer available')))} onModels={() => setShowModels(true)} ready={ready} />
       ) : (
+        <>
+        {people.length > 0 && <People people={people} selected={person} onSelect={setPerson} onChanged={readAll} />}
         <main className="body">
           <Grid records={visible} size={size} selected={selected} onSelect={setSelected} onOpen={(p) => { setSelected(p); setLightbox(true) }} empty={total === 0 ? (running ? 'Looking for photos and videos…' : 'No photos or videos found in this folder.') : 'Nothing matches these filters.'} />
-          {current && <Detail key={current.path} record={current} running={running} onClose={() => setSelected(null)} onTag={(t) => setQuery(t)} onSaved={(r) => setRecords((prev) => new Map(prev).set(r.path, r))} onRedo={() => (ready ? fa.invoke('run', { describe: true, redescribe: true, only: [current.path] }) : setShowModels(true))} onZoom={() => setLightbox(true)} flash={flash} />}
+          {current && <Detail key={current.path} record={current} running={running} onClose={() => setSelected(null)} onTag={(t) => setQuery(t)} onPerson={setPerson} onSaved={(r) => setRecords((prev) => new Map(prev).set(r.path, r))} onRedo={() => (ready ? fa.invoke('run', { describe: true, redescribe: true, only: [current.path] }) : setShowModels(true))} onZoom={() => setLightbox(true)} flash={flash} />}
         </main>
+        </>
       )}
 
       {root && (

@@ -42,6 +42,13 @@ pub fn facts(r: &FileRecord) -> Vec<String> {
 }
 
 /// The public shape of a record in index.jsonl: stable, self-describing, no app internals.
+/// Who is in a file, each person once, the largest face first.
+pub fn who(r: &FileRecord) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for f in &r.faces { if !out.contains(&f.person) { out.push(f.person.clone()); } }
+    out
+}
+
 pub fn public_record(r: &FileRecord) -> Value {
     let mut o = Map::new();
     o.insert("path".into(), json!(r.path));
@@ -57,6 +64,7 @@ pub fn public_record(r: &FileRecord) -> Value {
     if let Some(a) = &r.analysis {
         if let Ok(Value::Object(fields)) = serde_json::to_value(a) { for (k, v) in fields { o.insert(k, v); } }
     }
+    o.insert("who".into(), json!(who(r)));
     o.insert("described".into(), json!(r.analysis.is_some()));
     o.insert("similar_to".into(), json!(r.inherited_from));
     if r.edited { o.insert("edited_by_user".into(), json!(true)); }
@@ -92,8 +100,9 @@ pub fn write_index(root: &Path, records: &[FileRecord]) -> std::io::Result<()> {
     out.push("## How to use this index".into());
     out.push(String::new());
     out.push("- Every media file in this folder has one entry below, grouped by subfolder, with its facts and a description of what it shows.".into());
-    out.push("- `index.jsonl` (next to this file) holds the same records as one JSON object per line, with extra fields: `tags`, `visible_text`, `shot_type`, `setting`, `lighting`, `colors`, `people`, full `metadata`. Search it with grep or jq instead of opening media files.".into());
+    out.push("- `index.jsonl` (next to this file) holds the same records as one JSON object per line, with extra fields: `tags`, `visible_text`, `shot_type`, `setting`, `lighting`, `colors`, `people`, `who`, full `metadata`. Search it with grep or jq instead of opening media files.".into());
     out.push("- \"Similar to X\" means the frame is a near-duplicate of X (burst or bracket) and shares its description.".into());
+    out.push("- \"People\" (`who` in `index.jsonl`) lists who is in a file. Faces were grouped by how they look: the same label in two files is the same person. \"Person 7\" is somebody the owner has not named yet.".into());
     out.push(String::new());
     out.push("## Summary".into());
     out.push(String::new());
@@ -103,6 +112,12 @@ pub fn write_index(root: &Path, records: &[FileRecord]) -> std::io::Result<()> {
     if !cameras.is_empty() { out.push(format!("- Cameras: {}", cameras.join(", "))); }
     if !models.is_empty() { out.push(format!("- Vision model: {}", models.join(", "))); }
     if !top_tags.is_empty() { out.push(format!("- Common tags: {}", top_tags.join(", "))); }
+    let mut seen: Vec<(String, usize)> = vec![];
+    for r in records { for name in who(r) { match seen.iter_mut().find(|(n, _)| *n == name) { Some(p) => p.1 += 1, None => seen.push((name, 1)) } } }
+    seen.sort_by(|a, b| b.1.cmp(&a.1));
+    // Somebody seen once is a passer-by; the list is for the people a shoot is about.
+    let regulars: Vec<String> = seen.iter().filter(|(_, n)| *n > 1).take(40).map(|(name, n)| format!("{name} ({n})")).collect();
+    if !regulars.is_empty() { out.push(format!("- People in more than one file: {}", regulars.join(", "))); }
     out.push(String::new());
     out.push("## Files".into());
 
@@ -117,6 +132,8 @@ pub fn write_index(root: &Path, records: &[FileRecord]) -> std::io::Result<()> {
         }
         out.push(format!("#### {}", r.name));
         out.push(format!("- Facts: {}", facts(r).join(" \u{00b7} ")));
+        let people = who(r);
+        if !people.is_empty() { out.push(format!("- People: {}", people.join(", "))); }
         match &r.analysis {
             Some(a) => {
                 if let Some(from) = &r.inherited_from { out.push(format!("- Similar to: {from}")); }

@@ -2,12 +2,13 @@
 
 ## The pipeline
 
-Opening a folder runs four stages. The first three finish quickly, so the folder is browsable before any AI work starts.
+Opening a folder runs five stages. The first four finish quickly, so the folder is browsable before any AI work starts.
 
 1. **Scan** (`pipeline.rs`). Walks the folder, skipping hidden folders and `.filterassist`. Each file gets a cheap fingerprint: its size plus a hash of the first and last 64 KB. That is how renamed or moved files keep their descriptions and changed files are redone.
 2. **Facts** (`media.rs`). One `exiftool` call per batch of 80 files reads camera, lens, exposure, dimensions, duration, GPS and capture time. The model never guesses these.
 3. **Previews** (`media.rs`). One `ffmpeg` pass per still produces a 1280 px preview, a 420 px thumbnail and a 9x8 grey fingerprint. RAW files use the JPEG the camera embeds, not a full RAW development. Videos get three to six evenly spaced frames. On macOS, `sips` is the fallback decoder.
-4. **Describe** (`llm.rs`). A local `llama-server` process loads the chosen model. Each file's preview (or a clip's frames) is sent with a prompt and a JSON schema, so every answer parses. Near-identical consecutive stills (bursts, brackets) are grouped by fingerprint and described once.
+4. **People** (`faces.rs`, `people.rs`). Every preview, and every sampled frame of a video, is searched for faces. Each face is straightened and turned into 128 numbers that say whose face it is. Faces that are alike become one person. See "People".
+5. **Describe** (`llm.rs`). A local `llama-server` process loads the chosen model. Each file's preview (or a clip's frames) is sent with a prompt and a JSON schema, so every answer parses. Near-identical consecutive stills (bursts, brackets) are grouped by fingerprint and described once.
 
 After each stage, and every 20 descriptions, `export.rs` rewrites `INDEX.md` and `index.jsonl`.
 
@@ -17,9 +18,9 @@ After each stage, and every 20 descriptions, `export.rs` rewrites `INDEX.md` and
 |---|---|
 | `<folder>/INDEX.md` | Summary plus one entry per file, for agents and people |
 | `<folder>/index.jsonl` | One JSON record per file with all fields |
-| `<folder>/.filterassist/index.db` | SQLite database, the source of truth |
+| `<folder>/.filterassist/index.db` | SQLite database, the source of truth: files, faces, people |
 | `<folder>/.filterassist/thumbs/` | Thumbnails, previews, video frames |
-| Per-user data folder | Models, helper programs, `settings.json`, `speeds.json` (measured model speed on this machine) |
+| Per-user data folder | Models (the face models in `models/faces`), helper programs, `settings.json`, `speeds.json` (measured model speed on this machine) |
 
 The per-user data folder is `~/Library/Application Support/filterAssist` on macOS, `%LOCALAPPDATA%\filterAssist` on Windows and `~/.local/share/filterAssist` on Linux. `FILTERASSIST_HOME` overrides it.
 
@@ -36,6 +37,22 @@ The per-user data folder is `~/Library/Application Support/filterAssist` on macO
 **The index lives inside the folder.** It travels with the drive and needs no app to read. `INDEX.md` is the entry point for an agent; `index.jsonl` is for searching.
 
 **Search is word matching in the interface.** All records are held in memory, which is instant up to tens of thousands of files. Search by meaning (embeddings) is not built.
+
+## People
+
+**Two small models, run inside the app.** YuNet finds faces and five points on each (eyes, nose tip, mouth corners). SFace turns a face into 128 numbers. Both come from OpenCV Zoo, YuNet under MIT and SFace under Apache-2.0, and are downloaded on first use at a pinned revision (39 MB). They run in pure Rust with the `rten` crate, so there is no extra program to download and the installer grows by about 2 MB. The better known InsightFace models were not used: their weights are for non-commercial research only.
+
+**Which faces count.** The detector looks at the 1280 px preview shrunk to 640 px. A face is kept when the detector is at least 0.75 sure and the face is at least 40 px on its shorter side. Smaller faces have too few pixels to tell people apart.
+
+**Grouping** (`people.rs`). A new face is compared with the people that exist. It joins the nearest one when the mean of its three best matches there is 0.46 or more, otherwise it becomes a new person. Afterwards two groups whose average faces match at 0.58 or more become one. Two faces in the same picture are never the same person.
+
+**What stays true.** A face that has a person keeps it. A later run only adds faces and joins groups, so "Person 7" is the same person tomorrow. A number is never given out twice. A person with a name is never joined to another person with a name, and the named one survives a join. When the owner joins two people by hand, that is kept. A changed file is looked at again; a moved or renamed file keeps its faces.
+
+**Where it shows.** `who` in `index.jsonl`, a "People" line per file and a list of the people in more than one file in `INDEX.md`, the row of faces in the viewer, and `filterassist-cli people`.
+
+**Cost.** About 50 ms of one processor core per photo on an M3 Max. The work uses 1 thread at the cool pace, 2 at automatic and 4 at full speed: more threads did not finish sooner and only made heat.
+
+**Limits.** SFace is a small model. Children, faces seen from the side, sunglasses and very small faces are split or mixed up more often than in the test below. A wrong group cannot be taken apart in the app yet: only joined.
 
 ## Automatic pacing
 
@@ -99,11 +116,12 @@ A model that takes more than 8 seconds per photo (`QUICK_SECONDS`) counts as slo
 
 ## Status
 
-Built: the full pipeline, the viewer, the model manager, automatic pacing, the command-line tool, installers for five targets.
+Built: the full pipeline, people grouped by face, the viewer, the model manager, automatic pacing, the command-line tool, installers for five targets.
 
 Not built:
 
 - search by meaning
+- taking one face out of a wrong group
 - audio transcripts and scene detection for video
 - Blackmagic RAW and RED raw decoding (they get facts only)
 - signed and notarised installers, auto-update

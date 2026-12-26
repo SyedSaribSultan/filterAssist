@@ -56,6 +56,19 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0 6px 0 0; }
 .icon:hover { background: var(--raise); color: var(--text); }
 .link { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 600; }
 
+.people { display: flex; align-items: center; gap: 12px; padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.people-row { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.people-row::-webkit-scrollbar { display: none; }
+.people-edit { flex: none; display: flex; gap: 6px; }
+.people-edit input { width: 170px; }
+.person, .tags button.person { flex: none; display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: none; padding: 3px 10px 3px 3px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.person:not(:has(.face)) { padding-left: 10px; color: var(--muted); }
+.person:hover { background: var(--raise); }
+.person.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.person-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.face { position: relative; flex: none; display: inline-block; overflow: hidden; border-radius: 50%; background: var(--tile); }
+.face img { position: absolute; left: 0; top: 50%; max-width: none; }
+
 .body { flex: 1; display: flex; min-height: 0; }
 .grid { flex: 1; overflow-y: auto; min-width: 0; }
 .empty { height: 100%; display: grid; place-items: center; color: var(--muted); }

@@ -1,9 +1,11 @@
 use crate::db::IndexDb;
 use crate::export::write_index;
+use crate::faces::{self, Finder};
 use crate::llm::{kill, ChildSlot, Describer};
 use crate::media::{exif_date, frame_name, hamming, kind_of, make_image_previews, make_video_previews, preview_name, quick_hash, read_metadata};
 use crate::models::find_model;
 use crate::pace::{Mode, Pacer};
+use crate::people;
 use crate::speed;
 use crate::thermal;
 use crate::paths::{abs, thumbs_dir, INDEX_DIR};
@@ -68,6 +70,7 @@ impl Indexer {
             let ffmpeg = ensure_ffmpeg(&note)?;
             self.metadata(&exif)?;
             self.previews(&ffmpeg, &exif);
+            if self.settings.faces { self.faces(); }
             if self.settings.group_bursts { self.group(); }
             self.export();
             if opts.describe && !self.stopped() { self.describe(opts)?; }
@@ -205,6 +208,58 @@ impl Indexer {
         });
     }
 
+    /// Faces: find them in every preview, then group them into people. Never stops a run: without the
+    /// face models (no internet on the first run) the folder is simply browsable without people.
+    fn faces(&self) {
+        let _ = self.db.keep_only_faces_of(faces::MODEL);
+        let todo = self.db.without_faces(faces::MODEL);
+        if !todo.is_empty() && !self.stopped() {
+            let note = self.tool_note();
+            let finder = match Finder::load(&note, match self.settings.pace.as_str() { "cool" => 1, "fast" => 4, _ => 2 }) {
+                Ok(finder) => finder,
+                Err(e) => { eprintln!("faces were not looked for: {e}"); return; }
+            };
+            let dir = thumbs_dir(&self.root);
+            let total = todo.len() as u64;
+            for (done, r) in todo.iter().enumerate() {
+                if self.stopped() { break; }
+                // A still is frame 0. A video is looked at in each of its sampled frames, counted from 1.
+                let frames = r.meta.get("SampledFrames").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let images: Vec<(u32, PathBuf)> = if r.kind == "video" && frames > 0 { (1..=frames).map(|i| (i, dir.join(frame_name(r.id, i)))).collect() } else { vec![(0, dir.join(preview_name(r.id)))] };
+                let mut found = vec![];
+                for (frame, image) in images {
+                    // A picture that cannot be read has no faces; the preview stage already reported it.
+                    for f in finder.look(&image).unwrap_or_default() { found.push((frame, f.rect, f.score, f.vec)); }
+                }
+                let _ = self.db.set_faces(r.id, faces::MODEL, &found);
+                (self.emit)(Progress::new("faces", done as u64 + 1, total));
+            }
+        }
+        self.people();
+    }
+
+    /// Give new faces a person. Faces that have one keep it.
+    fn people(&self) {
+        let mut all = self.db.face_vecs();
+        if all.iter().all(|f| f.person.is_some()) { let _ = self.db.drop_empty_people(); return; }
+        (self.emit)(Progress::new("people", 0, 0));
+        let before: Vec<Option<i64>> = all.iter().map(|f| f.person).collect();
+        let named: HashSet<i64> = self.db.named_people().into_iter().collect();
+        let joins = people::group(&mut all, &named, faces::LIMITS, self.db.next_person());
+        self.db.begin();
+        for (face, was) in all.iter().zip(before) {
+            let Some(person) = face.person else { continue };
+            if was != Some(person) {
+                let _ = self.db.add_person(person);
+                let _ = self.db.set_face_person(face.id, person);
+            }
+        }
+        for (gone, kept) in joins { let _ = self.db.join_people(gone, kept); }
+        let _ = self.db.drop_empty_people();
+        self.db.commit();
+        (self.emit)(Progress::new("people", 1, 1).changed(vec!["*".into()]));
+    }
+
     /// Bursts and brackets: consecutive near-identical stills get one description between them.
     fn group(&self) {
         let mut stills = self.db.query("kind != 'video' AND phash IS NOT NULL");
@@ -325,6 +380,22 @@ impl Indexer {
         let _ = write_index(&self.root, &self.db.all());
         (self.emit)(Progress::new("export", 1, 1));
     }
+}
+
+/// The owner gave a person a name, or took it away with an empty one.
+pub fn name_person(root: &Path, id: i64, name: &str) -> Result<()> {
+    let db = IndexDb::open(root)?;
+    db.name_person(id, name)?;
+    let _ = write_index(root, &db.all());
+    Ok(())
+}
+
+/// The owner says two people are one. Their word outranks the grouping, so this also joins two named people.
+pub fn join_people(root: &Path, gone: i64, kept: i64) -> Result<()> {
+    let db = IndexDb::open(root)?;
+    if gone != kept { db.join_people(gone, kept)?; }
+    let _ = write_index(root, &db.all());
+    Ok(())
 }
 
 /// A person corrected a description: keep it and protect it from being overwritten.

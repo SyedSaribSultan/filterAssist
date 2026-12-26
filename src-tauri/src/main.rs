@@ -8,7 +8,7 @@ use filterassist_core::paths::{abs, thumbs_dir};
 use filterassist_core::pipeline::{self, Indexer, RunOptions, StopHandle};
 use filterassist_core::settings;
 use filterassist_core::speed;
-use filterassist_core::types::{Analysis, FileRecord, Progress};
+use filterassist_core::types::{Analysis, FileRecord, Person, Progress};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -147,6 +147,27 @@ async fn edit(app: AppHandle, path: String, analysis: Analysis) -> CmdResult<Opt
     }).await?
 }
 
+#[tauri::command]
+async fn people(app: AppHandle) -> CmdResult<Vec<Person>> {
+    blocking(move || current_root(&app).and_then(|root| IndexDb::open(&root).ok()).map(|db| db.people()).unwrap_or_default()).await
+}
+
+#[tauri::command]
+async fn name_person(app: AppHandle, id: i64, name: String) -> CmdResult<()> {
+    blocking(move || {
+        let root = current_root(&app).ok_or("No folder is open")?;
+        pipeline::name_person(&root, id, &name).map_err(|e| e.to_string())
+    }).await?
+}
+
+#[tauri::command]
+async fn join_people(app: AppHandle, gone: i64, kept: i64) -> CmdResult<()> {
+    blocking(move || {
+        let root = current_root(&app).ok_or("No folder is open")?;
+        pipeline::join_people(&root, gone, kept).map_err(|e| e.to_string())
+    }).await?
+}
+
 #[tauri::command(rename = "settings")]
 async fn settings_cmd(app: AppHandle, patch: Value) -> CmdResult<Value> {
     blocking(move || { settings::patch(&patch); build_state(&app) }).await
@@ -241,7 +262,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
-            state, initial, pick_folder, open_folder, records, run, stop, edit, settings_cmd,
+            state, initial, pick_folder, open_folder, records, people, name_person, join_people, run, stop, edit, settings_cmd,
             model_download, model_cancel, model_remove, model_add, reveal, open_file, open_url, debug
         ])
         .on_window_event(|window, event| {

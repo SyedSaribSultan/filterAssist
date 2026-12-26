@@ -12,6 +12,8 @@ Use this when moving to another computer. It says what is already known to work,
 | Descriptions with Qwen3.5 2B | Yes, via the command-line tool | Not run | Not run | Not run |
 | Descriptions started from the app's button | Not run | Not run | Not run | Not run |
 | Descriptions with Qwen3.5 4B | Not run | Yes, speed check only | Not run | Not run |
+| People grouped by face | Not run | Yes, via the command-line tool (see below) | Not run | Not run |
+| People row, filter, naming and joining in the app | Not run | Rendered with test data, not clicked in the installed app | Not run | Not run |
 | Other models (Gemma, SmolVLM2) | Not run | Not run | Not run | Not run |
 | Model recommendation and speed check | Not run | Yes, via the command-line tool | Not run | Not run |
 | Speed check started by a download in the app | Not run | Not run | Not run | Not run |
@@ -22,7 +24,22 @@ Use this when moving to another computer. It says what is already known to work,
 
 The "Larger Mac" column is a MacBook Pro M3 Max with 64 GB, on version 0.4.0. Its Qwen3.5 2B run was a four-photo smoke test.
 
-Unit tests cover the pacing logic, the model recommendation and the stored speed figures (`cargo test -p filterassist-core`).
+Unit tests cover the pacing logic, the model recommendation, the stored speed figures, the grouping of faces, the straightening of a face and the storage of faces and people (`cargo test -p filterassist-core`).
+
+## People grouped by face
+
+Measured on 27 December 2026 on the MacBook Pro M3 Max with `filterassist-cli index <folder> --no-describe`. The folder held 831 press photos of 245 people from the public set Labeled Faces in the Wild: 45 people with 10 to 15 photos each, and 200 people with one photo.
+
+| What | Result |
+|---|---|
+| Photos where a face was found | 831 of 831 |
+| Faces put with the wrong person | 3 of 831 |
+| People with 10 or more photos kept in one group | 43 of 45. The other two were split in two |
+| Time for the face stage | 28 s at the automatic pace, 51 s at cool, 19 s at full speed |
+| A second run with nothing new | 0.4 s, and no file changed its people |
+| A new photo and a video of people already known | Joined the right people |
+
+The limits in `faces.rs` (`LIMITS`) come from this folder. Join at 0.38 mixed up 29 faces. Join at 0.50 mixed up 2 but split four people. These are clear press photos of adults. **Not tested:** family photos, children, side views, crowds, and any machine other than this Mac.
 
 ## Measured speeds
 
