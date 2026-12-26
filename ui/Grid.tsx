@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fmtDuration, thumbUrl, type FileRecord } from './api'
 
 interface Props {
@@ -7,14 +7,15 @@ interface Props {
   selected: string | null
   onSelect: (path: string) => void
   onOpen: (path: string) => void
-  empty: string
+  /** Shown when there is no file to show. */
+  children: ReactNode
 }
 
 const GAP = 6
 const PAD = 14
 
 /** Windowed grid: only the rows on screen exist in the page, so tens of thousands of files stay smooth. */
-export function Grid({ records, size, selected, onSelect, onOpen, empty }: Props) {
+export function Grid({ records, size, selected, onSelect, onOpen, children }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(800)
   const [height, setHeight] = useState(600)
@@ -58,7 +59,7 @@ export function Grid({ records, size, selected, onSelect, onOpen, empty }: Props
 
   return (
     <div className="grid" ref={ref} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
-      {records.length === 0 ? <div className="empty">{empty}</div> : <div style={{ height: PAD * 2 + rows * rowH - GAP, position: 'relative' }}>{tiles}</div>}
+      {records.length === 0 ? <div className="empty">{children}</div> : <div style={{ height: PAD * 2 + rows * rowH - GAP, position: 'relative' }}>{tiles}</div>}
     </div>
   )
 }

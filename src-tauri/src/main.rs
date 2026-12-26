@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -57,6 +58,8 @@ fn build_state(app: &AppHandle) -> Value {
         "running": shared.running.load(Ordering::Relaxed),
         "debug": std::env::var("FILTERASSIST_DEBUG").is_ok(),
         "models": models,
+        // A folder on a drive that is not connected stays in the list, and says so.
+        "recents": s.recent_folders.iter().map(|f| json!({ "path": f, "here": Path::new(f).is_dir() })).collect::<Vec<_>>(),
     })
 }
 
@@ -68,9 +71,14 @@ fn open(app: &AppHandle, dir: &Path) -> Option<Value> {
     let dir = dir.canonicalize().ok().filter(|d| d.is_dir())?;
     // Windows canonical paths start with \\?\ which other programs dislike; strip it.
     let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\").to_string());
-    stop_current(app);
-    let mut s = settings::load();
     let text = dir.to_string_lossy().into_owned();
+    let _ = app.emit("opening", &text);
+    // The run for the old folder ends first. Otherwise the one for this folder would be turned away.
+    while app.state::<Shared>().running.load(Ordering::SeqCst) {
+        stop_current(app);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let mut s = settings::load();
     s.recent_folders.retain(|f| f != &text);
     s.recent_folders.insert(0, text.clone());
     s.recent_folders.truncate(8);

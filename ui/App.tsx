@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { agentBrief, fa, setBase, type AppState, type FileRecord, type Opened, type Person, type Progress } from './api'
-import { Grid } from './Grid'
+import { agentBrief, fa, folderName, setBase, type AppState, type FileRecord, type Opened, type Person, type Progress, type RunOptions } from './api'
 import { Detail } from './Detail'
+import { FilesHead, NO_FILTERS, type Filters, type Sort } from './FilesHead'
+import { FolderMenu } from './FolderMenu'
+import { Grid } from './Grid'
+import { Home } from './Home'
+import { Icon } from './Icon'
 import { Lightbox } from './Lightbox'
 import { Models } from './Models'
-import { People } from './People'
+import { People, type Hunt } from './People'
+import { Status } from './Status'
 
-type KindFilter = 'all' | 'photo' | 'video'
-type StateFilter = 'all' | 'described' | 'pending' | 'problem'
-type Sort = 'name' | 'date' | 'size'
-
-const STAGE_LABEL: Record<string, string> = { tools: 'Setting up', scan: 'Scanning', metadata: 'Reading file details', previews: 'Making previews', faces: 'Finding faces', people: 'Grouping people', describe: 'Describing', export: 'Saving index' }
+/** The parts of a run that come after everybody was found. */
+const AFTER_PEOPLE = ['describe', 'export']
 
 function haystack(r: FileRecord) {
   const a = r.analysis
@@ -20,51 +22,77 @@ function haystack(r: FileRecord) {
 export function App() {
   const [app, setApp] = useState<AppState | null>(null)
   const [root, setRoot] = useState<string | null>(null)
+  /** The first page, on top of an open folder. The work on the folder goes on. */
+  const [home, setHome] = useState(false)
+  const [opening, setOpening] = useState<string | null>(null)
   const [records, setRecords] = useState<Map<string, FileRecord>>(new Map())
   const [people, setPeople] = useState<Person[]>([])
+  const [soFar, setSoFar] = useState<Person[]>([])
   const [person, setPerson] = useState<number | null>(null)
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
+  /** Stopped by hand, and whether that was before everybody was found. */
+  const [stopped, setStopped] = useState<{ cut: boolean } | null>(null)
+  const [noFaces, setNoFaces] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [lightbox, setLightbox] = useState(false)
   const [showModels, setShowModels] = useState(false)
-  const [query, setQuery] = useState('')
-  const [kind, setKind] = useState<KindFilter>('all')
-  const [stateFilter, setStateFilter] = useState<StateFilter>('all')
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [sort, setSort] = useState<Sort>('name')
   const [size, setSize] = useState(190)
   const [toast, setToast] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const openRoot = useRef<string | null>(null)
+  const lastRun = useRef<RunOptions>({ describe: false })
 
   const refreshApp = useCallback(() => fa.invoke<AppState>('state').then(setApp), [])
   const readAll = useCallback(() => {
-    fa.invoke<FileRecord[]>('records').then((list) => setRecords(new Map(list.map((r) => [r.path, r]))))
-    fa.invoke<Person[]>('people').then(setPeople)
+    // An answer about a folder that is no longer open is dropped.
+    const asked = openRoot.current
+    fa.invoke<FileRecord[]>('records').then((list) => { if (openRoot.current === asked) setRecords(new Map(list.map((r) => [r.path, r]))) })
+    fa.invoke<Person[]>('people').then((list) => { if (openRoot.current === asked) { setPeople(list); setSoFar([]) } })
+  }, [])
+  const start = useCallback((opts: RunOptions) => {
+    lastRun.current = opts
+    setStopped(null); setError(null); setNoFaces(false); setSoFar([])
+    fa.invoke('run', opts)
   }, [])
   const loadFolder = useCallback((res: Opened | null) => {
+    setOpening(null)
     if (!res) return
+    openRoot.current = res.root
     setBase(res.root)
     setRoot(res.root)
     setRecords(new Map(res.records.map((r) => [r.path, r])))
-    setSelected(null); setProgress(null); setError(null); setPerson(null)
+    setPeople([]); setSelected(null); setLightbox(false); setProgress(null); setPerson(null); setFilters(NO_FILTERS); setHome(false)
     // People found on an earlier visit show at once; the scan that starts below adds the new ones.
-    fa.invoke<Person[]>('people').then(setPeople)
+    readAll()
     refreshApp()
-    fa.invoke('run', { describe: false })
-  }, [refreshApp])
+    start({ describe: false })
+  }, [refreshApp, readAll, start])
+  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200) }
+  const pick = useCallback(() => { fa.invoke<Opened | null>('pick-folder').then(loadFolder) }, [loadFolder])
+  const openFolder = useCallback((dir: string, missing = 'That folder is no longer there') => {
+    if (dir === openRoot.current) { setHome(false); return }
+    fa.invoke<Opened | null>('open-folder', dir).then((res) => { loadFolder(res); if (!res) { flash(missing); refreshApp() } })
+  }, [loadFolder, refreshApp])
+  const goHome = () => { setHome(true); setSelected(null); refreshApp() }
 
   useEffect(() => { fa.invoke('initial').then(loadFolder) }, []) // eslint-disable-line
 
   useEffect(() => {
     refreshApp()
     const offs = [
-      fa.on('running', (v: boolean) => { setRunning(v); if (!v) { setProgress(null); readAll() } }),
+      fa.on('opening', (dir: string) => setOpening(dir)),
+      fa.on('running', (v: boolean) => { setRunning(v); setProgress(null); if (!v) readAll() }),
       fa.on('error', (m: string) => setError(m)),
       fa.on('progress', (p: Progress) => {
+        if (p.stage === 'no-faces') { setNoFaces(true); return }
         if (p.stage !== 'export') setProgress(p)
-        if (!p.changed?.length) return
+        if (p.people.length) setSoFar(p.people)
+        if (!p.changed.length) return
         if (p.changed.includes('*')) readAll()
         else fa.invoke<FileRecord[]>('records', p.changed).then((list) => setRecords((prev) => { const next = new Map(prev); for (const r of list) next.set(r.path, r); return next }))
       }),
@@ -72,15 +100,17 @@ export function App() {
     return () => offs.forEach((off) => off())
   }, [refreshApp, readAll])
 
+  const chosen = people.find((p) => p.id === person) ?? null
+  const chosenId = chosen?.id
   const visible = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    const words = filters.query.toLowerCase().split(/\s+/).filter(Boolean)
     const list = [...records.values()].filter((r) => {
-      if (kind === 'photo' && r.kind === 'video') return false
-      if (kind === 'video' && r.kind !== 'video') return false
-      if (stateFilter === 'described' && !r.analysis) return false
-      if (stateFilter === 'pending' && (r.analysis || r.status === 'error')) return false
-      if (stateFilter === 'problem' && !r.error) return false
-      if (person !== null && !r.faces.some((f) => f.person_id === person)) return false
+      if (filters.kind === 'photo' && r.kind === 'video') return false
+      if (filters.kind === 'video' && r.kind !== 'video') return false
+      if (filters.state === 'described' && !r.analysis) return false
+      if (filters.state === 'pending' && (r.analysis || r.status === 'error')) return false
+      if (filters.state === 'problem' && !r.error) return false
+      if (chosenId !== undefined && !r.faces.some((f) => f.person_id === chosenId)) return false
       if (!words.length) return true
       const h = haystack(r)
       return words.every((w) => h.includes(w))
@@ -91,7 +121,7 @@ export function App() {
       size: (a, b) => b.size - a.size,
     }
     return list.sort(cmp[sort])
-  }, [records, query, kind, stateFilter, sort, person])
+  }, [records, filters, sort, chosenId])
 
   const index = selected ? visible.findIndex((r) => r.path === selected) : -1
   const current = index >= 0 ? visible[index] : selected ? records.get(selected) ?? null : null
@@ -100,14 +130,25 @@ export function App() {
     const next = visible[Math.max(0, Math.min(visible.length - 1, (index < 0 ? 0 : index + delta)))]
     setSelected(next.path)
   }, [visible, index])
+  const atHome = home || !root
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)
+      const target = e.target as HTMLElement
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
       if ((e.metaKey || e.ctrlKey) && e.key === 'f') { e.preventDefault(); searchRef.current?.focus(); return }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'o') { e.preventDefault(); fa.invoke('pick-folder').then(loadFolder); return }
-      if (e.key === 'Escape') { if (typing) (e.target as HTMLElement).blur(); else if (lightbox) setLightbox(false); else if (showModels) setShowModels(false); else setSelected(null); return }
-      if (typing || showModels) return
+      if ((e.metaKey || e.ctrlKey) && e.key === 'o') { e.preventDefault(); pick(); return }
+      if (e.key === 'Escape') {
+        if (typing) target.blur()
+        else if (lightbox) setLightbox(false)
+        else if (showModels) setShowModels(false)
+        else if (selected) setSelected(null)
+        else setPerson(null)
+        return
+      }
+      if (typing || showModels || atHome) return
+      // Space and Enter press the button that has the focus, unless that button is a picture.
+      if ((e.key === ' ' || e.key === 'Enter') && target.closest('button:not(.tile)')) return
       if (e.key === ' ') { e.preventDefault(); if (current) setLightbox((v) => !v) }
       else if (e.key === 'ArrowRight') { e.preventDefault(); step(1) }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1) }
@@ -117,21 +158,27 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [current, lightbox, showModels, step, loadFolder])
+  }, [current, selected, lightbox, showModels, atHome, step, pick])
 
-  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200) }
   const model = app?.models.find((m) => m.id === app.settings.modelId)
   const ready = !!app && (!!app.settings.endpoint || !!model?.installed)
   const total = records.size
-  const described = useMemo(() => [...records.values()].filter((r) => r.analysis).length, [records])
-  const problems = useMemo(() => [...records.values()].filter((r) => r.error).length, [records])
-  const pending = useMemo(() => [...records.values()].filter((r) => r.has_thumb && !r.analysis).length, [records])
+  const count = useMemo(() => {
+    const all = [...records.values()]
+    return {
+      videos: all.filter((r) => r.kind === 'video').length,
+      described: all.filter((r) => r.analysis).length,
+      problems: all.filter((r) => r.error).length,
+      pending: all.filter((r) => r.has_thumb && !r.analysis).length,
+    }
+  }, [records])
 
-  const describeAll = () => { if (!ready) { setShowModels(true); return } setError(null); fa.invoke('run', { describe: true }) }
+  const stop = () => { setStopped({ cut: !progress || !AFTER_PEOPLE.includes(progress.stage) }); fa.invoke('stop') }
+  const rescan = () => start({ describe: false })
+  const findPeople = () => fa.invoke<AppState>('settings', { faces: true }).then((a) => { setApp(a); rescan() })
+  const forget = (dir: string) => fa.invoke<AppState>('settings', { recentFolders: app!.recents.map((f) => f.path).filter((p) => p !== dir) }).then(setApp)
 
-  useEffect(() => fa.onDrop((paths) => {
-    if (paths[0]) fa.invoke<Opened | null>('open-folder', paths[0]).then((res) => (res ? loadFolder(res) : flash('Drop a folder, not a single file')))
-  }, setDragging), [loadFolder]) // eslint-disable-line
+  useEffect(() => fa.onDrop((paths) => { if (paths[0]) openFolder(paths[0], 'Drop a folder, not a single file') }, setDragging), [openFolder])
 
   // Diagnostics for development: report what the window is showing when FILTERASSIST_DEBUG is set.
   useEffect(() => {
@@ -144,93 +191,58 @@ export function App() {
   }, [app?.debug])
 
   if (!app) return null
-  const mac = fa.platform === 'darwin'
+  const hunt: Hunt = noFaces ? 'failed'
+    : !app.settings.faces ? 'off'
+      : running && !(progress && AFTER_PEOPLE.includes(progress.stage)) ? (progress && ['faces', 'people'].includes(progress.stage) ? 'looking' : 'waiting')
+        : stopped?.cut ? 'cut' : 'done'
+  const modelName = app.settings.endpoint ? 'Own server' : model?.installed ? model.name : null
+  const others = app.recents.filter((f) => f.here && f.path !== root).map((f) => f.path)
 
   return (
-    <div className={`app ${mac ? 'mac' : ''}`}>
+    <div className={`app ${fa.platform === 'darwin' ? 'mac' : ''}`}>
       <header className="bar" data-tauri-drag-region>
-        <button className="folder" onClick={() => fa.invoke('pick-folder').then(loadFolder)} title="Open a folder">
-          <span className="logo">fA</span>
-          <span className="folder-name">{root ? root.split(/[\\/]/).pop() : 'filterAssist'}</span>
-        </button>
-        {root && (
-          <>
-            <input ref={searchRef} className="search" placeholder="Search descriptions, tags, cameras…" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <div className="seg">
-              {(['all', 'photo', 'video'] as const).map((k) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{k === 'all' ? 'All' : k === 'photo' ? 'Photos' : 'Videos'}</button>)}
-            </div>
-            <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value as StateFilter)} title="Filter by status">
-              <option value="all">Any status</option><option value="described">Described</option><option value="pending">Not described</option><option value="problem">Problems</option>
-            </select>
-            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} title="Sort">
-              <option value="name">By name</option><option value="date">By capture time</option><option value="size">By size</option>
-            </select>
-            <input className="zoom" type="range" min={110} max={420} value={size} onChange={(e) => setSize(+e.target.value)} title="Thumbnail size" />
-          </>
-        )}
+        {atHome ? <strong data-tauri-drag-region>filterAssist</strong> : (<>
+          <button className="btn" onClick={goHome} title="All your folders"><Icon name="home" />Home</button>
+          <FolderMenu root={root} others={others} running={running} onPick={pick} onOpen={openFolder} onRescan={rescan} />
+        </>)}
         <div className="spacer" data-tauri-drag-region />
-        <button className="pill" onClick={() => setShowModels(true)} title="Models and settings">
-          <span className={`dot ${ready ? 'ok' : 'warn'}`} />{app.settings.endpoint ? 'Custom endpoint' : model ? model.name : 'Choose a model'}
-        </button>
-        {root && (running
-          ? <button className="btn" onClick={() => fa.invoke('stop')}>Stop</button>
-          : <button className="btn primary" onClick={describeAll} disabled={!running && pending === 0}>{total > 0 && pending === 0 ? 'All described' : described ? `Describe ${pending} more` : 'Describe all'}</button>)}
-        {root && <button className="btn" onClick={() => { fa.invoke('copy', agentBrief(root, total)); flash('Instructions for your AI agent copied') }} title="Copy a short brief you can paste into Claude or another agent">Copy for agent</button>}
+        {!atHome && <Status opening={opening && folderName(opening)} running={running} stopped={!!stopped} progress={progress} total={total} described={count.described} pending={count.pending} ready={ready}
+          onStop={stop} onContinue={() => start(lastRun.current)} onDescribe={() => start({ describe: true })} onSettings={() => setShowModels(true)} />}
+        <button className="btn" onClick={() => setShowModels(true)} title="Models and settings"><Icon name="settings" /><span>Settings{modelName && <span className="model-name"> · {modelName}</span>}</span></button>
+        {!atHome && total > 0 && <button className="btn" onClick={() => { fa.invoke('copy', agentBrief(root, total)); flash('Copied. Paste it into Claude or another AI agent') }} title="Copies a short text that tells an AI agent where everything about this folder is"><Icon name="copy" />Copy for AI agent</button>}
       </header>
-
-      {!root ? (
-        <Welcome app={app} onPick={() => fa.invoke('pick-folder').then(loadFolder)} onRecent={(dir) => fa.invoke('open-folder', dir).then((res) => (res ? loadFolder(res) : flash('That folder is no longer available')))} onModels={() => setShowModels(true)} ready={ready} />
-      ) : (
-        <>
-        {people.length > 0 && <People people={people} selected={person} onSelect={setPerson} onChanged={readAll} />}
-        <main className="body">
-          <Grid records={visible} size={size} selected={selected} onSelect={setSelected} onOpen={(p) => { setSelected(p); setLightbox(true) }} empty={total === 0 ? (running ? 'Looking for photos and videos…' : 'No photos or videos found in this folder.') : 'Nothing matches these filters.'} />
-          {current && <Detail key={current.path} record={current} running={running} onClose={() => setSelected(null)} onTag={(t) => setQuery(t)} onPerson={setPerson} onSaved={(r) => setRecords((prev) => new Map(prev).set(r.path, r))} onRedo={() => (ready ? fa.invoke('run', { describe: true, redescribe: true, only: [current.path] }) : setShowModels(true))} onZoom={() => setLightbox(true)} flash={flash} />}
-        </main>
-        </>
-      )}
-
-      {root && (
-        <footer className="status">
-          {error ? <span className="err" title={error}>{error.split('\n')[0]}</span>
-            : running && progress ? (
-              <>
-                <span>{progress.message && progress.stage === 'tools' ? progress.message : STAGE_LABEL[progress.stage]}{progress.total > 1 && progress.stage !== 'tools' ? ` ${progress.done} of ${progress.total}` : ''}{progress.message && progress.stage === 'describe' ? ` · ${progress.message}` : ''}</span>
-                <div className="meter"><div style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} /></div>
-              </>
-            ) : <span>{visible.length === total ? `${total} files` : `${visible.length} of ${total} files`} · {described} described{problems ? ` · ${problems} with problems` : ''}</span>}
+      {error && (
+        <div className="trouble">
+          <Icon name="alert" /><span title={error}>{error.split('\n')[0]}</span>
           <div className="spacer" />
-          <select className="pace" value={app.settings.pace} onChange={(e) => fa.invoke<AppState>('settings', { pace: e.target.value }).then(setApp)} title="How hard to work the computer. Automatic watches heat, battery and the model's speed, and rests between files when needed. Changes apply to the next run.">
-            <option value="auto">Pace: automatic</option><option value="cool">Pace: cool and quiet</option><option value="fast">Pace: full speed</option>
-          </select>
-          <span className="hint">Space preview · ←→ move · {mac ? '⌘' : 'Ctrl+'}F search</span>
-        </footer>
-      )}
-
-      {lightbox && current && <Lightbox record={current} onClose={() => setLightbox(false)} onStep={step} position={`${index + 1} / ${visible.length}`} />}
-      {showModels && <Models app={app} setApp={setApp} onClose={() => setShowModels(false)} />}
-      {dragging && <div className="dropzone">Drop a folder to index it</div>}
-      {toast && <div className="toast">{toast}</div>}
-    </div>
-  )
-}
-
-function Welcome({ app, onPick, onRecent, onModels, ready }: { app: AppState; onPick: () => void; onRecent: (dir: string) => void; onModels: () => void; ready: boolean }) {
-  return (
-    <main className="welcome">
-      <h1>Make a shoot readable.</h1>
-      <p>Pick a folder of photos and videos. A small AI model on this computer describes every file and writes an index that you can browse here and hand to an AI agent. Nothing leaves your machine.</p>
-      <div className="welcome-actions">
-        <button className="btn primary big" onClick={onPick}>Choose a folder</button>
-        <button className="btn big" onClick={onModels}>{ready ? 'Models and settings' : 'Download a model'}</button>
-      </div>
-      <p className="muted">or drop a folder anywhere in this window</p>
-      {app.settings.recentFolders.length > 0 && (
-        <div className="recent">
-          <h2>Recent</h2>
-          {app.settings.recentFolders.map((dir) => <button key={dir} onClick={() => onRecent(dir)}><strong>{dir.split(/[\\/]/).pop()}</strong><span>{dir}</span></button>)}
+          {!running && root && <button className="btn" onClick={() => start(lastRun.current)}>Try again</button>}
+          <button className="icon" onClick={() => setError(null)} title="Close"><Icon name="close" /></button>
         </div>
       )}
-    </main>
+
+      {atHome ? (
+        <Home recents={app.recents} root={root} opening={opening} running={running} progress={progress} onPick={pick} onOpen={openFolder} onForget={forget} />
+      ) : (<>
+        {total > 0 && <People key={root} people={people} soFar={soFar} hunt={hunt} chosen={chosen} onChoose={setPerson} onChanged={readAll} onFind={findPeople} onRetry={rescan} />}
+        {total > 0 && <FilesHead shown={visible.length} total={total} videos={count.videos} problems={count.problems} filters={filters} onFilters={setFilters} sort={sort} onSort={setSort} size={size} onSize={setSize} searchRef={searchRef} />}
+        <main className="body">
+          <Grid records={visible} size={size} selected={selected} onSelect={setSelected} onOpen={(p) => { setSelected(p); setLightbox(true) }}>
+            {total > 0 ? (<>
+              <h2>Nothing matches</h2><p className="muted">No photo or video fits the search and filters.</p>
+              <button className="btn" onClick={() => { setFilters(NO_FILTERS); setPerson(null) }}>Clear search and filters</button>
+            </>) : running || opening ? <p className="muted">Looking for photos and videos…</p> : (<>
+              <h2>No photos or videos in this folder</h2><p className="muted">Folders inside it were looked through too.</p>
+              <div className="row"><button className="btn primary" onClick={pick}>Choose another folder</button><button className="btn" onClick={rescan}>Look again</button></div>
+            </>)}
+          </Grid>
+          {current && <Detail key={current.path} record={current} running={running} onClose={() => setSelected(null)} onTag={(query) => setFilters({ ...filters, query })} onPerson={setPerson} onSaved={(r) => setRecords((prev) => new Map(prev).set(r.path, r))} onRedo={() => (ready ? start({ describe: true, redescribe: true, only: [current.path] }) : setShowModels(true))} onZoom={() => setLightbox(true)} flash={flash} />}
+        </main>
+      </>)}
+
+      {lightbox && current && !atHome && <Lightbox record={current} onClose={() => setLightbox(false)} onStep={step} position={`${index + 1} / ${visible.length}`} />}
+      {showModels && <Models app={app} setApp={setApp} onClose={() => setShowModels(false)} />}
+      {dragging && <div className="dropzone">Drop a folder to open it</div>}
+      {toast && <div className="toast">{toast}</div>}
+    </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { fa, factList, fileUrl, previewUrl, type Analysis, type FileRecord } from './api'
+import { Icon } from './Icon'
 import { Face } from './People'
 
 interface Props {
@@ -40,7 +41,7 @@ export function Detail({ record: r, running, onClose, onTag, onPerson, onSaved, 
     <aside className="detail">
       <div className="detail-head">
         <strong title={r.path}>{r.name}</strong>
-        <button className="icon" onClick={onClose} title="Close (Esc)">✕</button>
+        <button className="icon" onClick={onClose} title="Close (Esc)"><Icon name="close" /></button>
       </div>
       <div className="detail-scroll">
         <div className="stage" onDoubleClick={onZoom}>
@@ -55,7 +56,7 @@ export function Detail({ record: r, running, onClose, onTag, onPerson, onSaved, 
         {faces.length > 0 && (
           <section>
             <h3>People</h3>
-            <div className="tags">{faces.map((f) => <button key={f.id} className="person" onClick={() => onPerson(f.person_id)} title="Show only files with this person"><Face face={f} size={22} /><span className="person-name">{f.person}</span></button>)}</div>
+            <div className="tags">{faces.map((f) => <button key={f.id} className="who" onClick={() => onPerson(f.person_id)} title="Show only files with this person"><Face face={f} size={22} /><span className="person-name">{f.person}</span></button>)}</div>
           </section>
         )}
 

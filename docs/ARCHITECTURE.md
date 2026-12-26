@@ -50,6 +50,8 @@ The per-user data folder is `~/Library/Application Support/filterAssist` on macO
 
 **Where it shows.** `who` in `index.jsonl`, a "People" line per file and a list of the people in more than one file in `INDEX.md`, the row of faces in the viewer, and `filterassist-cli people`.
 
+**While faces are still being looked for** the viewer already shows who was found so far. Every 1.5 seconds or more the new faces are grouped, the result is sent to the window, and the grouping is taken back. The one that counts happens once, at the end, with all faces at hand.
+
 **Cost.** About 50 ms of one processor core per photo on an M3 Max. The work uses 1 thread at the cool pace, 2 at automatic and 4 at full speed: more threads did not finish sooner and only made heat.
 
 **Limits.** SFace is a small model. Children, faces seen from the side, sunglasses and very small faces are split or mixed up more often than in the test below. A wrong group cannot be taken apart in the app yet: only joined.

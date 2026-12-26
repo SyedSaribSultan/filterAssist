@@ -27,11 +27,11 @@ Windows 10 machines that have never installed Microsoft's WebView2 runtime get i
 
 ## How it works
 
-1. **Choose a folder.** Thumbnails and file details appear within seconds.
-2. **Download a model** from the Models panel. The app recommends one for your computer and says why.
+1. **Choose a folder.** Thumbnails and file details appear within seconds. The folder's name at the top is a menu: open another folder, go back to an earlier one, or look for new files. **Home** lists all your folders, and work goes on while you are there.
+2. **Download a model** under Settings. The app recommends one for your computer and says why.
 3. **Describe all.** The model works through the folder in the background. You can stop and continue at any time; finished work is kept.
 
-**People are grouped by face, without names.** Every face in the folder is compared with every other, and the same face in two files becomes one person: "Person 1", "Person 2". A row of faces sits above the pictures. Press one to see only that person's files. You can give a person a name, or leave them as a number. If one person was split into two, "Same person as…" joins them. This needs no model from the Models panel and starts by itself when a folder opens. It can be switched off under Models.
+**People are grouped by face, without names.** Every face in the folder is compared with every other, and the same face in two files becomes one person: "Person 1", "Person 2". A row of faces sits above the pictures and fills while the folder is looked through. Press one to see only that person's files. You can give a person a name, or leave them as a number. If one person was split into two, "Same person as…" joins them. This needs no describing model and starts by itself when a folder opens. It can be switched off under Settings.
 
 On first use the app downloads three helper programs (about 60–120 MB in total): the llama.cpp runtime, ffmpeg and exiftool. The two face models are another 39 MB.
 
@@ -71,7 +71,7 @@ All curated models are Apache-2.0 licensed and run through llama.cpp.
 
 You can also paste any Hugging Face repository that holds GGUF files with a vision projector, or point the app at a server you already run (Ollama, LM Studio, or anything that speaks the OpenAI chat API).
 
-**Automatic pacing** keeps long runs from overheating the computer. The app watches the system's heat level where one is available, whether it is on battery, and the model's own speed, and rests between files when needed, telling you why in the status bar. You can switch to *Cool and quiet* (always rests) or *Full speed* (rests only when hot). No administrator rights are needed.
+**Automatic pacing** keeps long runs from overheating the computer. The app watches the system's heat level where one is available, whether it is on battery, and the model's own speed, and rests between files when needed, telling you why at the top of the window. You can switch to *Cool and quiet* (always rests) or *Full speed* (rests only when hot). No administrator rights are needed.
 
 Graphics acceleration: Metal on Mac; Vulkan on Windows and Linux with an automatic fall back to CPU; NVIDIA CUDA is available as an option in the Models panel.
 

@@ -13,7 +13,8 @@ Use this when moving to another computer. It says what is already known to work,
 | Descriptions started from the app's button | Not run | Not run | Not run | Not run |
 | Descriptions with Qwen3.5 4B | Not run | Yes, speed check only | Not run | Not run |
 | People grouped by face | Not run | Yes, via the command-line tool (see below) | Not run | Not run |
-| People row, filter, naming and joining in the app | Not run | Rendered with test data, not clicked in the installed app | Not run | Not run |
+| People row, filter, naming, joining, Home and the folder menu in the app | Not run | Yes, buttons pressed by a script in the running app, on 440 altered copies of two photos | Not run | Not run |
+| Another folder opened in the middle of a scan, and the first one going on later | Not run | Yes, the same way | Not run | Not run |
 | Other models (Gemma, SmolVLM2) | Not run | Not run | Not run | Not run |
 | Model recommendation and speed check | Not run | Yes, via the command-line tool | Not run | Not run |
 | Speed check started by a download in the app | Not run | Not run | Not run | Not run |
@@ -56,9 +57,9 @@ The recommendation steps down to a lighter model when the measured figure is abo
 
 1. Download the installer for the machine from the latest release and open it. On macOS approve it under System Settings, Privacy & Security, Open Anyway. On Windows choose More info, Run anyway.
 2. Download `filterassist-cli` for the machine from the same release and run `filterassist-cli doctor`. Save the output; it records the processor, memory, heat reading, power state and what is installed.
-3. In the app, open Models, download the recommended model, and note how long it takes and whether pausing and continuing works. When the download ends the app times one photo. Note the "seconds per photo" figure it shows, whether the recommended model changed afterwards, and whether the reason under it reads true for the machine.
+3. In the app, open Settings, download the recommended model, and note how long it takes and whether pausing and continuing works. When the download ends the app times one photo. Note the "seconds per photo" figure it shows, whether the recommended model changed afterwards, and whether the reason under it reads true for the machine.
 4. Open a small real folder (20 to 50 files, including RAW and a video if possible). Note how long thumbnails take.
-5. Press Describe all. Watch the status bar for pacing messages.
+5. Press Describe all. Watch the top of the window for pacing messages.
 6. Open `INDEX.md` in the folder and read five descriptions against the actual images.
 
 ## Windows specifics
@@ -85,4 +86,4 @@ The thresholds in `crates/core/src/pace.rs` are first guesses. Useful observatio
 
 ## Reporting a problem
 
-Include the `doctor` output, the model used, the pace mode, roughly how many files and of what kind, and the message in the status bar. For a wrong description, include the file's entry from `index.jsonl`.
+Include the `doctor` output, the model used, the pace mode, roughly how many files and of what kind, and the message at the top of the window. For a wrong description, include the file's entry from `index.jsonl`.

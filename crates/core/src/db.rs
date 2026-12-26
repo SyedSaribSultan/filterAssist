@@ -135,6 +135,7 @@ impl IndexDb {
     }
     pub fn begin(&self) { let _ = self.conn.execute_batch("BEGIN"); }
     pub fn commit(&self) { let _ = self.conn.execute_batch("COMMIT"); }
+    pub fn rollback(&self) { let _ = self.conn.execute_batch("ROLLBACK"); }
 
     // --- Faces and people ---
 

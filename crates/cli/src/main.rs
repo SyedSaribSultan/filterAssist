@@ -102,7 +102,7 @@ fn real_main() -> Result<()> {
             }
             let last = Mutex::new(String::new());
             let emit = Arc::new(move |p: Progress| {
-                if p.stage == "export" { return; }
+                if p.stage == "export" || p.stage == "no-faces" { return; }
                 let count = if p.total > 1 { if p.stage == "tools" { pct(p.done, p.total) } else { format!("{}/{}", p.done, p.total) } } else { String::new() };
                 let line = format!("{}: {} {}", p.stage, p.message.unwrap_or_default(), count).trim().to_string();
                 let mut l = last.lock().unwrap();

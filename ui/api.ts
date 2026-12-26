@@ -18,7 +18,8 @@ export interface FileRecord {
   edited: boolean; model: string | null; described_at: string | null; error: string | null
   faces: FaceTag[]
 }
-export interface Progress { stage: string; done: number; total: number; message?: string | null; changed: string[] }
+export interface Progress { stage: string; done: number; total: number; message?: string | null; changed: string[]; people: Person[] }
+export interface RunOptions { describe: boolean; redescribe?: boolean; only?: string[] }
 export interface Model {
   id: string; name: string; family: string; repo: string; file: string; mmproj: string
   sizeMB: number; minRamGB: number; license: string; video: boolean; blurb: string; tier: string
@@ -40,6 +41,8 @@ export interface AppState {
   running: boolean
   debug: boolean
   models: Model[]
+  /** Folders opened before, newest first. `here` is false when one cannot be reached now. */
+  recents: { path: string; here: boolean }[]
 }
 export interface Opened { root: string; records: FileRecord[] }
 
@@ -72,6 +75,8 @@ export const fa = {
   },
   platform: /Mac/i.test(navigator.userAgent) ? 'darwin' : /Win/i.test(navigator.userAgent) ? 'win32' : 'linux',
 }
+
+export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 let base = ''
 /** Tell the URL helpers which folder is open. */

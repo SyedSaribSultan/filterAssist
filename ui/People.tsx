@@ -1,8 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fa, faceUrl, type FaceTag, type Person } from './api'
+import { Icon } from './Icon'
+import { Popover } from './Popover'
 
 /** How much of the head around the face box is shown, as a share of the box. */
 const ROOM = 0.25
+/** Width of one person plus the gap after it. The same numbers are in styles.css. */
+const STEP = 96
+/** People seen in one file only are folded away once there are more of them than this. */
+const FEW = 6
 
 /** A round picture of one face, cut out of the preview the face was found in. */
 export function Face({ face, size }: { face: FaceTag; size: number }) {
@@ -13,44 +19,112 @@ export function Face({ face, size }: { face: FaceTag; size: number }) {
   )
 }
 
-interface Props {
-  people: Person[]
-  selected: number | null
-  onSelect: (id: number | null) => void
-  /** Names or groups changed, so records and people have to be read again. */
-  onChanged: () => void
+function Tile({ person: p, on, disabled, onPress }: { person: Person; on?: boolean; disabled?: boolean; onPress: () => void }) {
+  return (
+    <button className={`person ${on ? 'on' : ''}`} disabled={disabled} aria-pressed={on} onClick={onPress} title={p.label}>
+      <Face face={p.cover} size={64} /><span className="person-name">{p.label}</span><span className="muted">{p.files} {p.files === 1 ? 'file' : 'files'}</span>
+    </button>
+  )
 }
 
-/** Everybody in the folder as a row of faces. Press one to see only their files. */
-export function People({ people, selected, onSelect, onChanged }: Props) {
+/** Where the search for people is. */
+export type Hunt = 'waiting' | 'looking' | 'done' | 'cut' | 'off' | 'failed'
+
+interface Props {
+  people: Person[]
+  /** Everybody seen so far while faces are being looked for. */
+  soFar: Person[]
+  hunt: Hunt
+  chosen: Person | null
+  onChoose: (id: number | null) => void
+  /** Names or groups changed, so records and people have to be read again. */
+  onChanged: () => void
+  onFind: () => void
+  onRetry: () => void
+}
+
+/** Everybody in the folder, above the pictures. Press a face to see only that person's files. */
+export function People({ people, soFar, hunt, chosen, onChoose, onChanged, onFind, onRetry }: Props) {
   const [all, setAll] = useState(false)
-  const once = people.filter((p) => p.files < 2 && !p.name).length
-  const shown = people.filter((p) => all || p.files > 1 || p.name || p.id === selected)
-  const current = people.find((p) => p.id === selected)
-  const rename = async (name: string) => { if (current && name.trim() !== (current.name ?? '')) { await fa.invoke('name-person', current.id, name); onChanged() } }
-  const join = async (kept: number) => { if (current) { await fa.invoke('join-people', current.id, kept); onSelect(kept); onChanged() } }
+  const [room, setRoom] = useState(1)
+  const row = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = row.current!
+    const watch = new ResizeObserver(() => setRoom(Math.max(1, Math.floor((el.clientWidth + 4) / STEP))))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+
+  const list = soFar.length ? soFar : people
+  const saved = new Set(people.map((p) => p.id))
+  const often = list.filter((p) => p.files > 1 || p.name)
+  const main = often.length && list.length - often.length > FEW ? often : list
+  let shown = all ? list : main.slice(0, room)
+  // The chosen person stays in sight.
+  if (chosen && !shown.some((p) => p.id === chosen.id)) shown = [...shown.slice(0, room - 1), chosen]
+
+  const ghosts = !list.length && (hunt === 'waiting' || hunt === 'looking')
+  const note: Record<Hunt, ReactNode> = {
+    waiting: list.length || 'Faces come after the previews',
+    looking: list.length ? `${list.length} so far, still looking…` : 'Looking for faces…',
+    done: list.length || 'No faces in these pictures',
+    cut: list.length ? `${list.length} so far. Stopped before everybody was found` : 'Stopped before everybody was found',
+    off: 'Finding people is switched off',
+    failed: 'Faces could not be looked for. The first time needs the internet.',
+  }
 
   return (
-    <div className="people">
-      <div className="people-row">
-        {shown.map((p) => (
-          <button key={p.id} className={`person ${p.id === selected ? 'on' : ''}`} onClick={() => onSelect(p.id === selected ? null : p.id)} title={`${p.label}: ${p.files} ${p.files === 1 ? 'file' : 'files'}`}>
-            <Face face={p.cover} size={28} /><span className="person-name">{p.label}</span><span className="muted">{p.files}</span>
-          </button>
-        ))}
-        {once > 0 && <button className="person" onClick={() => setAll((v) => !v)}>{all ? 'Hide people seen once' : `${once} seen once`}</button>}
+    <section className="people">
+      <div className="people-head">
+        <h2>People</h2><span className="muted">{note[hunt]}</span>
+        <div className="spacer" />
+        {hunt === 'off' && <button className="btn" onClick={onFind}>Find people</button>}
+        {hunt === 'failed' && <button className="btn" onClick={onRetry}>Try again</button>}
+        {(all || shown.length < list.length) && list.length > 0 && <button className="btn" onClick={() => setAll((v) => !v)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
       </div>
-      {current && (
-        <div className="people-edit">
-          <input key={current.id} defaultValue={current.name ?? ''} placeholder="Name this person" onBlur={(e) => rename(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
-          {people.length > 1 && (
-            <select value="" onChange={(e) => join(+e.target.value)} title="Use this when one person was split into two">
-              <option value="" disabled>Same person as…</option>
-              {people.filter((p) => p.id !== current.id).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-            </select>
-          )}
-        </div>
+      <div className="people-row" ref={row}>
+        {ghosts && Array.from({ length: Math.min(6, room) }, (_, i) => <span key={i} className="person"><span className="face ghost" /></span>)}
+        {shown.map((p) => <Tile key={p.id} person={p} on={p.id === chosen?.id} disabled={!saved.has(p.id)} onPress={() => onChoose(p.id === chosen?.id ? null : p.id)} />)}
+      </div>
+      {chosen && <Chosen key={chosen.id} person={chosen} others={people.filter((p) => p.id !== chosen.id)} onChoose={onChoose} onChanged={onChanged} />}
+    </section>
+  )
+}
+
+/** What can be done with the person whose files are showing. */
+function Chosen({ person, others, onChoose, onChanged }: { person: Person; others: Person[]; onChoose: (id: number | null) => void; onChanged: () => void }) {
+  const [name, setName] = useState(person.name ?? '')
+  const [twin, setTwin] = useState<Person | null>(null)
+  useEffect(() => setName(person.name ?? ''), [person.name])
+  const save = () => fa.invoke('name-person', person.id, name.trim()).then(onChanged)
+  const join = (kept: number) => fa.invoke('join-people', person.id, kept).then(() => { onChoose(kept); onChanged() })
+
+  if (twin) return (
+    <div className="chosen">
+      <Face face={person.cover} size={28} /><Face face={twin.cover} size={28} />
+      <span className="chosen-text">Are {person.label} and {twin.label} the same person? This cannot be undone.</span>
+      <div className="spacer" />
+      <button className="btn" onClick={() => setTwin(null)}>Cancel</button>
+      <button className="btn primary" onClick={() => join(twin.id)}>Yes, put them together</button>
+    </div>
+  )
+  return (
+    <div className="chosen">
+      <span className="chosen-text">Showing only {person.label}</span>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); save() }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Give this person a name" />
+        {name.trim() !== (person.name ?? '') && <button className="btn primary">Save</button>}
+      </form>
+      {others.length > 0 && (
+        <Popover label="Same person as…" title="For one person who was found twice">
+          {(close) => (<>
+            <h3>Who is this the same person as?</h3>
+            <div className="picker">{others.map((p) => <Tile key={p.id} person={p} onPress={() => { close(); setTwin(p) }} />)}</div>
+          </>)}
+        </Popover>
       )}
+      <div className="spacer" />
+      <button className="btn" onClick={() => onChoose(null)}><Icon name="close" />Show everybody</button>
     </div>
   )
 }

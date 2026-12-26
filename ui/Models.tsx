@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
 import { fa, type AppState, type Settings } from './api'
+import { Icon } from './Icon'
 
 interface Dl { received?: number; total?: number; error?: string; checking?: boolean }
+
+const MOD = fa.platform === 'darwin' ? '⌘' : 'Ctrl+'
+const KEYS = [['Space', 'See the picture large'], ['Arrows', 'Go from picture to picture'], ['Enter', 'Open the file in its own app'], ['Esc', 'Close, or go one step back'], [`${MOD}F`, 'Search'], [`${MOD}O`, 'Open another folder']]
 
 const seconds = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s per photo on this computer`
 
@@ -34,10 +38,11 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
     <div className="modal-back" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <div><h2>Models</h2><p className="muted">This computer: {app.hardware.cpu || app.hardware.arch}, {app.hardware.ramGB} GB memory. Models run entirely on this machine.</p></div>
-          <button className="icon" onClick={onClose}>✕</button>
+          <div><h2>Settings</h2><p className="muted">This computer: {app.hardware.cpu || app.hardware.arch}, {app.hardware.ramGB} GB memory. Models run entirely on this machine.</p></div>
+          <button className="icon" onClick={onClose} title="Close (Esc)"><Icon name="close" /></button>
         </div>
         <div className="modal-scroll">
+          <h3>Models</h3>
           <div className="models">
             {app.models.map((m) => {
               const d = dl[m.id]
@@ -87,7 +92,7 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
             <label>Length<select value={s.detail} onChange={(e) => patch({ detail: e.target.value as Settings['detail'] })}><option value="brief">Brief (1–2 sentences)</option><option value="standard">Standard (3–5 sentences)</option><option value="rich">Rich (6–10 sentences)</option></select></label>
             <label>Language<input value={s.language} onChange={(e) => patch({ language: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={s.groupBursts} onChange={(e) => patch({ groupBursts: e.target.checked })} />Describe near-identical frames once (bursts, brackets)</label>
-            <label className="check"><input type="checkbox" checked={s.faces} onChange={(e) => patch({ faces: e.target.checked })} />Find faces and group them into people. Applies the next time a folder is opened</label>
+            <label className="check"><input type="checkbox" checked={s.faces} onChange={(e) => patch({ faces: e.target.checked })} />Find faces and group them into people. Applies the next time a folder is looked through</label>
             <label>Pace<select value={s.pace} onChange={(e) => patch({ pace: e.target.value as Settings['pace'] })}><option value="auto">Automatic: adapts to heat, battery and model speed</option><option value="cool">Cool and quiet: always rests, background priority</option><option value="fast">Full speed: rests only if the computer gets hot</option></select></label>
           </div>
 
@@ -97,6 +102,9 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
             <label>Use my own server instead<input value={s.endpoint} onChange={(e) => patch({ endpoint: e.target.value })} placeholder="http://localhost:11434 (Ollama, LM Studio…)" /></label>
             {s.endpoint && <label>Model name on that server<input value={s.endpointModel} onChange={(e) => patch({ endpointModel: e.target.value })} placeholder="qwen3.5:4b" /></label>}
           </div>
+
+          <h3>Keys</h3>
+          <dl className="kv">{KEYS.map(([key, what]) => <div key={key} style={{ display: 'contents' }}><dt>{key}</dt><dd>{what}</dd></div>)}</dl>
         </div>
       </div>
     </div>

@@ -86,11 +86,13 @@ pub struct Progress {
     pub message: Option<String>,
     /// Relative paths whose records changed since the last event ("*" means all).
     pub changed: Vec<String>,
+    /// Everybody seen so far, while faces are still being looked for. Numbers and groups may change until the end.
+    pub people: Vec<Person>,
 }
 
 impl Progress {
     pub fn new(stage: &str, done: u64, total: u64) -> Self {
-        Progress { stage: stage.into(), done, total, message: None, changed: vec![] }
+        Progress { stage: stage.into(), done, total, message: None, changed: vec![], people: vec![] }
     }
     pub fn msg(mut self, m: impl Into<String>) -> Self { self.message = Some(m.into()); self }
     pub fn changed(mut self, c: Vec<String>) -> Self { self.changed = c; self }

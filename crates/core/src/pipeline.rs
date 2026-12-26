@@ -10,7 +10,7 @@ use crate::speed;
 use crate::thermal;
 use crate::paths::{abs, thumbs_dir, INDEX_DIR};
 use crate::tools::{ensure_exiftool, ensure_ffmpeg, ExifTool};
-use crate::types::{Analysis, FileRecord, Progress, Settings};
+use crate::types::{Analysis, FileRecord, Person, Progress, Settings};
 use crate::util::{iso_seconds, now_iso, LOW_PRIORITY};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -217,10 +217,15 @@ impl Indexer {
             let note = self.tool_note();
             let finder = match Finder::load(&note, match self.settings.pace.as_str() { "cool" => 1, "fast" => 4, _ => 2 }) {
                 Ok(finder) => finder,
-                Err(e) => { eprintln!("faces were not looked for: {e}"); return; }
+                Err(e) => {
+                    eprintln!("faces were not looked for: {e}");
+                    (self.emit)(Progress::new("no-faces", 0, 0));
+                    return;
+                }
             };
             let dir = thumbs_dir(&self.root);
             let total = todo.len() as u64;
+            let (mut last_glance, mut cost) = (Instant::now(), Duration::ZERO);
             for (done, r) in todo.iter().enumerate() {
                 if self.stopped() { break; }
                 // A still is frame 0. A video is looked at in each of its sampled frames, counted from 1.
@@ -232,7 +237,14 @@ impl Indexer {
                     for f in finder.look(&image).unwrap_or_default() { found.push((frame, f.rect, f.score, f.vec)); }
                 }
                 let _ = self.db.set_faces(r.id, faces::MODEL, &found);
-                (self.emit)(Progress::new("faces", done as u64 + 1, total));
+                let mut progress = Progress::new("faces", done as u64 + 1, total);
+                // Grouping takes longer the more faces there are, so it never gets more than a twentieth of the time.
+                if last_glance.elapsed() >= GLANCE.max(cost * 20) {
+                    let started = Instant::now();
+                    progress.people = glance(&self.db);
+                    (last_glance, cost) = (Instant::now(), started.elapsed());
+                }
+                (self.emit)(progress);
             }
         }
         self.people();
@@ -240,22 +252,9 @@ impl Indexer {
 
     /// Give new faces a person. Faces that have one keep it.
     fn people(&self) {
-        let mut all = self.db.face_vecs();
-        if all.iter().all(|f| f.person.is_some()) { let _ = self.db.drop_empty_people(); return; }
         (self.emit)(Progress::new("people", 0, 0));
-        let before: Vec<Option<i64>> = all.iter().map(|f| f.person).collect();
-        let named: HashSet<i64> = self.db.named_people().into_iter().collect();
-        let joins = people::group(&mut all, &named, faces::LIMITS, self.db.next_person());
         self.db.begin();
-        for (face, was) in all.iter().zip(before) {
-            let Some(person) = face.person else { continue };
-            if was != Some(person) {
-                let _ = self.db.add_person(person);
-                let _ = self.db.set_face_person(face.id, person);
-            }
-        }
-        for (gone, kept) in joins { let _ = self.db.join_people(gone, kept); }
-        let _ = self.db.drop_empty_people();
+        group_faces(&self.db);
         self.db.commit();
         (self.emit)(Progress::new("people", 1, 1).changed(vec!["*".into()]));
     }
@@ -382,6 +381,37 @@ impl Indexer {
     }
 }
 
+/// How often the people found so far are shown while faces are still being looked for.
+const GLANCE: Duration = Duration::from_millis(1500);
+
+/// Writes a person to every face that has none. Belongs inside a transaction.
+fn group_faces(db: &IndexDb) {
+    let mut all = db.face_vecs();
+    if all.iter().any(|f| f.person.is_none()) {
+        let before: Vec<Option<i64>> = all.iter().map(|f| f.person).collect();
+        let named: HashSet<i64> = db.named_people().into_iter().collect();
+        let joins = people::group(&mut all, &named, faces::LIMITS, db.next_person());
+        for (face, was) in all.iter().zip(before) {
+            let Some(person) = face.person else { continue };
+            if was != Some(person) {
+                let _ = db.add_person(person);
+                let _ = db.set_face_person(face.id, person);
+            }
+        }
+        for (gone, kept) in joins { let _ = db.join_people(gone, kept); }
+    }
+    let _ = db.drop_empty_people();
+}
+
+/// Who there is so far. Nothing of it is kept: the real grouping sees all faces at once and is better for it.
+fn glance(db: &IndexDb) -> Vec<Person> {
+    db.begin();
+    group_faces(db);
+    let people = db.people();
+    db.rollback();
+    people
+}
+
 /// The owner gave a person a name, or took it away with an empty one.
 pub fn name_person(root: &Path, id: i64, name: &str) -> Result<()> {
     let db = IndexDb::open(root)?;
@@ -404,4 +434,25 @@ pub fn edit(root: &Path, path: &str, analysis: &Analysis) -> Result<Option<FileR
     db.set_analysis(path, analysis, None, None, None, true)?;
     let _ = write_index(root, &db.all());
     Ok(db.get(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glance_at_the_people_so_far_leaves_nothing_behind() {
+        let root = std::env::temp_dir().join(format!("fa-glance-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let db = IndexDb::open(&root).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            db.insert(name, name, "jpg", "image", 1, 1, name).unwrap();
+            db.set_faces(db.get(name).unwrap().id, "m", &[(0, [0.1, 0.2, 0.3, 0.4], 0.9, vec![0.6, 0.8])]).unwrap();
+        }
+        let seen = glance(&db);
+        assert_eq!((seen.len(), seen[0].files), (1, 2));
+        assert_eq!((db.people().len(), db.next_person()), (0, 1), "the numbers are free again");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "filterassist"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "filterassist-core",
  "serde",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "filterassist-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "filterassist-core",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "filterassist-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
