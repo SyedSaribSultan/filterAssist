@@ -93,7 +93,7 @@ export function Models({ app, setApp, onClose }: { app: AppState; setApp: (a: Ap
             <label>Language<input value={s.language} onChange={(e) => patch({ language: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={s.groupBursts} onChange={(e) => patch({ groupBursts: e.target.checked })} />Describe near-identical frames once (bursts, brackets)</label>
             <label className="check"><input type="checkbox" checked={s.faces} onChange={(e) => patch({ faces: e.target.checked })} />Find faces and group them into people. Applies the next time a folder is looked through</label>
-            <label>Pace<select value={s.pace} onChange={(e) => patch({ pace: e.target.value as Settings['pace'] })}><option value="auto">Automatic: adapts to heat, battery and model speed</option><option value="cool">Cool and quiet: always rests, background priority</option><option value="fast">Full speed: rests only if the computer gets hot</option></select></label>
+            <label>Pace<select value={s.pace} onChange={(e) => patch({ pace: e.target.value as Settings['pace'] })}><option value="auto">Automatic: adapts to heat, battery and model speed</option><option value="cool">Cool and quiet: always rests, background priority</option><option value="fast">Full speed: never rests, may get hot and loud</option></select></label>
           </div>
 
           <h3>Advanced</h3>

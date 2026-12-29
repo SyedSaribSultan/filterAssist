@@ -5,7 +5,7 @@
 //!   2. whether the model is generating more slowly than its own best speed, which is what
 //!      thermal throttling looks like from the inside and works on every machine.
 //! Rest time is a multiple of the time just spent working; that multiple rises quickly when
-//! the machine is warm and falls slowly when it is cool.
+//! the machine is warm and falls slowly when it is cool. Full speed never rests.
 use crate::thermal::{Heat, Reading};
 use std::time::Duration;
 
@@ -62,17 +62,17 @@ impl Pacer {
         let from_speed = self.speed_heat(tokens_per_second);
         let from_system = reading.heat.unwrap_or(Heat::Normal);
         let heat = from_system.max(from_speed);
+        // Full speed is the person's choice to never pause. The system still protects the chip by itself.
+        if self.mode == Mode::Fast { return Decision { rest: Duration::ZERO, hold: false, heat, reason: None }; }
         let saving_power = reading.on_battery || reading.low_power;
 
-        let floor = match self.mode { Mode::Fast => 0.0, Mode::Cool => 1.0, Mode::Auto => if saving_power { 0.75 } else { 0.0 } };
+        let floor = if self.mode == Mode::Cool { 1.0 } else if saving_power { 0.75 } else { 0.0 };
         self.ratio = match heat {
             Heat::Normal => self.ratio - 0.1,
             Heat::Warm => self.ratio + 0.25,
             Heat::Hot => (self.ratio + 0.75).max(1.0),
             Heat::Critical => MAX_RATIO,
         }.clamp(floor, MAX_RATIO);
-        // Full speed ignores warmth but still backs off when the machine is genuinely hot.
-        if self.mode == Mode::Fast && heat < Heat::Hot { self.ratio = 0.0; }
 
         let rest = work.mul_f64(self.ratio).min(MAX_REST);
         let reason = if rest < Duration::from_millis(500) && heat < Heat::Critical { None } else {
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn critical_holds_and_caps_rest() {
-        let mut p = Pacer::new(Mode::Fast);
+        let mut p = Pacer::new(Mode::Auto);
         let d = p.next(Duration::from_secs(60), &reading(Some(Heat::Critical), false), None);
         assert!(d.hold);
         assert_eq!(d.rest, MAX_REST);
@@ -154,11 +154,23 @@ mod tests {
     }
 
     #[test]
-    fn cool_mode_always_rests_and_fast_ignores_mere_warmth() {
+    fn cool_mode_always_rests() {
         let mut cool = Pacer::new(Mode::Cool);
         for _ in 0..20 { cool.next(WORK, &reading(Some(Heat::Normal), false), None); }
         assert!(cool.ratio() >= 1.0);
-        let mut fast = Pacer::new(Mode::Fast);
-        assert_eq!(fast.next(WORK, &reading(Some(Heat::Warm), false), None).rest, Duration::ZERO);
+    }
+
+    #[test]
+    fn full_speed_never_rests() {
+        let mut p = Pacer::new(Mode::Fast);
+        for heat in [None, Some(Heat::Normal), Some(Heat::Warm), Some(Heat::Hot), Some(Heat::Critical)] {
+            for on_battery in [false, true] {
+                // The falling speed would count as heat in the other modes.
+                for speed in [40.0, 40.0, 40.0, 5.0, 5.0] {
+                    let d = p.next(WORK, &reading(heat, on_battery), Some(speed));
+                    assert_eq!((d.rest, d.hold, d.reason), (Duration::ZERO, false, None));
+                }
+            }
+        }
     }
 }

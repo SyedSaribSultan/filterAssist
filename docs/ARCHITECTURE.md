@@ -87,7 +87,7 @@ It rises faster than it falls on purpose.
 |---|---|
 | `auto` (default) | Starts at 0.25, adapts as above; on battery or in low-power mode the multiple never drops below 0.75 |
 | `cool` | Never below 1.0; one preview worker; helper programs run at background priority |
-| `fast` | No rest unless the machine is hot or critical; four preview workers |
+| `fast` | Never rests, whatever the heat or power source; four preview workers |
 
 Thread count is set once when the model loads. It matters only for the CPU build of the runtime (a quarter, half or three quarters of the logical cores for cool, auto and fast); on a graphics chip it is fixed low.
 
