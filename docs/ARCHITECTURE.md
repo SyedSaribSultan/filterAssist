@@ -77,7 +77,7 @@ Rest time is a multiple of the time just spent working, capped at 30 seconds. Af
 - normal: the multiple falls by 0.1
 - warm: it rises by 0.25
 - hot: it rises by 0.75, to at least 1.0
-- critical: maximum, and the run holds until the system leaves the critical state (up to ten minutes)
+- critical: maximum, and the run holds until the system leaves the critical state (up to ten minutes; Automatic and Cool only)
 
 It rises faster than it falls on purpose.
 
@@ -97,7 +97,7 @@ Thread count is set once when the model loads. It matters only for the CPU build
 
 ## Model recommendation
 
-The Models panel marks one model "Recommended for this computer" and gives the reason. Both come from `recommend` in `models.rs`, so the label is never fixed text.
+The Settings panel marks one model "Recommended for this computer" and gives the reason. Both come from `recommend` in `models.rs`, so the label is never fixed text.
 
 **The ladder.** Only the three quick Qwen models are ever recommended: 4B, 2B, 0.8B. Larger models can be listed or added, but the recommendation stops at 4B on any machine, because describing a folder needs pace more than polish.
 

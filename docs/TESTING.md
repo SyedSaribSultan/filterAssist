@@ -23,7 +23,7 @@ Use this when moving to another computer. It says what is already known to work,
 | Automatic pacing: reaction to real heat | Not run | Not run | Not run | Not run |
 | Model manager, detail panel, search, editing | Not clicked through | Not run | Not run | Not run |
 
-The "Larger Mac" column is a MacBook Pro M3 Max with 64 GB, on version 0.4.0. Its Qwen3.5 2B run was a four-photo smoke test.
+The "Larger Mac" column is a MacBook Pro M3 Max with 64 GB. The Qwen3.5 4B and recommendation rows date from version 0.4.0, face grouping from 0.5.0, and the People row, Home and second folder rows from 0.6.0. Its Qwen3.5 2B run was a four-photo smoke test.
 
 Unit tests cover the pacing logic, the model recommendation, the stored speed figures, the grouping of faces, the straightening of a face and the storage of faces and people (`cargo test -p filterassist-core`).
 
@@ -64,7 +64,7 @@ The recommendation steps down to a lighter model when the measured figure is abo
 
 ## Windows specifics
 
-- **Which graphics path ran.** `doctor` shows the build (`vulkan`, `cuda` or `cpu`). If descriptions are wrong or garbled on Vulkan, switch Processor to CPU only in Models, Advanced, and compare. A known upstream report describes wrong image descriptions on some Vulkan drivers.
+- **Which graphics path ran.** `doctor` shows the build (`vulkan`, `cuda` or `cpu`). If descriptions are wrong or garbled on Vulkan, switch Processor to CPU only in Settings, Advanced, and compare. A known upstream report describes wrong image descriptions on some Vulkan drivers.
 - **Fallback.** If the first Describe takes long to start and then works, the GPU build probably failed and the CPU build was fetched. Check `doctor` afterwards; a `llama-…-cpu` folder appears in the data folder's `tools`.
 - **Helper downloads.** `exiftool` for Windows comes from SourceForge, which can be slow. Note if it stalls.
 - **No heat reading.** `doctor` will say heat is not available. Pacing then relies on the model's speed. On a long run, check whether "Resting: the model is slowing down" appears when the fans are loud.

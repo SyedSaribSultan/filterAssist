@@ -73,7 +73,7 @@ You can also paste any Hugging Face repository that holds GGUF files with a visi
 
 **Automatic pacing** keeps long runs from overheating the computer. The app watches the system's heat level where one is available, whether it is on battery, and the model's own speed, and rests between files when needed, telling you why at the top of the window. You can switch to *Cool and quiet* (always rests) or *Full speed* (never rests, so the computer may get hot and loud). No administrator rights are needed.
 
-Graphics acceleration: Metal on Mac; Vulkan on Windows and Linux with an automatic fall back to CPU; NVIDIA CUDA is available as an option in the Models panel.
+Graphics acceleration: Metal on Mac; Vulkan on Windows and Linux with an automatic fall back to CPU; On Windows and Linux, NVIDIA CUDA is an option under Settings, Advanced.
 
 ## Command line
 
@@ -105,7 +105,7 @@ cargo test -p filterassist-core
 cargo run -p filterassist-cli -- index /path/to/folder
 ```
 
-Every push builds Mac, Windows and Linux packages in GitHub Actions; find them under the run's **Artifacts**. Pushing a tag such as `v0.2.0` also attaches them to a release.
+Every push to `main` and every pull request builds Mac, Windows and Linux packages in GitHub Actions; find them under the run's **Artifacts**. Pushing a tag such as `v0.2.0` also attaches them to a release.
 
 Layout:
 
